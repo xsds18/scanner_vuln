@@ -1,0 +1,42 @@
+{
+  "target": "127.0.0.1",
+  "start_time": "2026-01-16 17:14:07",
+  "hosts": [
+    {
+      "ip": "127.0.0.1",
+      "alive": true,
+      "response_time": 0,
+      "open_ports": [
+        445,
+        5432
+      ],
+      "services": {
+        "445": "SMB",
+        "5432": "PostgreSQL"
+      },
+      "vulnerabilities": [],
+      "os_info": {
+        "detected_by": "Не определено",
+        "os_type": "Неизвестно",
+        "os_version": "",
+        "vendor": "",
+        "accuracy": "Низкая",
+        "banners": []
+      }
+    }
+  ],
+  "summary": {
+    "total_hosts": 1,
+    "alive_hosts": 1,
+    "os_detected": {
+      "Неизвестно": 1
+    },
+    "open_ports": 2,
+    "vulnerabilities": 0,
+    "critical_vulns": 0,
+    "high_vulns": 0,
+    "medium_vulns": 0,
+    "low_vulns": 0
+  },
+  "duration": 24.015518
+}

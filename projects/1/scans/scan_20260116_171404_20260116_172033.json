@@ -1,0 +1,17 @@
+{
+  "target": "192.168.41.1",
+  "start_time": "2026-01-16 17:20:13",
+  "hosts": [],
+  "summary": {
+    "total_hosts": 1,
+    "alive_hosts": 0,
+    "os_detected": {},
+    "open_ports": 0,
+    "vulnerabilities": 0,
+    "critical_vulns": 0,
+    "high_vulns": 0,
+    "medium_vulns": 0,
+    "low_vulns": 0
+  },
+  "duration": 20.017987
+}

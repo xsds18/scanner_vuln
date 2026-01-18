@@ -1,0 +1,40 @@
+{
+  "target": "192.168.43.1",
+  "start_time": "2026-01-16 17:23:03",
+  "hosts": [
+    {
+      "ip": "192.168.43.1",
+      "alive": true,
+      "response_time": 0,
+      "open_ports": [
+        53
+      ],
+      "services": {
+        "53": "DNS"
+      },
+      "vulnerabilities": [],
+      "os_info": {
+        "detected_by": "Не определено",
+        "os_type": "Неизвестно",
+        "os_version": "",
+        "vendor": "",
+        "accuracy": "Низкая",
+        "banners": []
+      }
+    }
+  ],
+  "summary": {
+    "total_hosts": 1,
+    "alive_hosts": 1,
+    "os_detected": {
+      "Неизвестно": 1
+    },
+    "open_ports": 1,
+    "vulnerabilities": 0,
+    "critical_vulns": 0,
+    "high_vulns": 0,
+    "medium_vulns": 0,
+    "low_vulns": 0
+  },
+  "duration": 20.027927
+}

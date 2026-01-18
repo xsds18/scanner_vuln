@@ -1,0 +1,61 @@
+# Конфигурация системы обновления CVE
+database:
+  path: "cve_database.db"
+  auto_cleanup_days: 365
+  export_on_update: true
+  export_format: "json"
+
+sources:
+  nvd:
+    enabled: true
+    update_frequency: 86400  # 24 часа в секундах
+    years_to_fetch: [2024, 2023, 2022]
+    include_recent: true
+
+  exploit_db:
+    enabled: true
+    update_frequency: 86400
+    csv_url: "https://gitlab.com/exploit-database/exploitdb/-/raw/main/files_exploits.csv"
+
+  github_advisories:
+    enabled: true
+    update_frequency: 43200  # 12 часов
+    api_token: "${GITHUB_TOKEN}"  # Из переменной окружения
+    max_pages: 10
+
+scanner:
+  services_to_monitor:
+    - "Samba"
+    - "OpenSSH"
+    - "Apache"
+    - "Nginx"
+    - "MySQL"
+    - "PostgreSQL"
+    - "FTP"
+    - "Telnet"
+    - "Redis"
+    - "MongoDB"
+
+  severity_threshold: 4.0  # Минимальный CVSS score для отображения
+  show_exploits_only: false
+
+logging:
+  level: "INFO"
+  file: "cve_scanner.log"
+  max_size_mb: 10
+  backup_count: 5
+
+notifications:
+  email:
+    enabled: false
+    smtp_server: "smtp.gmail.com"
+    smtp_port: 587
+    sender: "cve-scanner@example.com"
+    recipients: ["admin@example.com"]
+
+  webhook:
+    enabled: false
+    url: "https://hooks.slack.com/services/..."
+
+  critical_cve_alert: true
+  daily_summary: true
