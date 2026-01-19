@@ -397,96 +397,130 @@ class ProjectManager:
         conn.close()
         return scans
 
-    def load_scan_data(self, scan_id: int) -> Dict[str, Any]:
-        """Загрузка полных данных сканирования из файла"""
-        scan = self.get_scan_result(scan_id)
-        if not scan or not os.path.exists(scan.file_path):
-            raise ValueError(f"Данные сканирования {scan_id} не найдены")
+    # Добавьте этот метод в класс ProjectManager если его нет
+    def load_scan_data(self, scan_id):
+        """Загрузка данных сканирования по ID"""
+        try:
+            scan = self.get_scan_result(scan_id)
+            if not scan:
+                return None
 
-        with open(scan.file_path, 'r', encoding='utf-8') as f:
-            return json.load(f)
+            # Проверяем различные способы получения данных
+            if hasattr(scan, 'scan_result') and scan.scan_result:
+                return scan.scan_result
+            elif hasattr(scan, 'result_data') and scan.result_data:
+                return scan.result_data
+            elif hasattr(scan, 'data') and scan.data:
+                return scan.data
+            else:
+                # Проверяем все атрибуты
+                for attr_name in dir(scan):
+                    if not attr_name.startswith('_'):
+                        attr_value = getattr(scan, attr_name)
+                        if isinstance(attr_value, dict) and ('hosts' in attr_value or 'scan_data' in attr_value):
+                            return attr_value
 
-    def get_project_statistics(self, project_id: int) -> Dict[str, Any]:
+                # Если данные в JSON строке
+                for attr_name in dir(scan):
+                    if not attr_name.startswith('_'):
+                        attr_value = getattr(scan, attr_name)
+                        if isinstance(attr_value, str) and len(attr_value) > 10:
+                            try:
+                                import json
+                                data = json.loads(attr_value)
+                                if isinstance(data, dict):
+                                    return data
+                            except:
+                                continue
+
+            return None
+
+        except Exception as e:
+            print(f"Error loading scan data: {e}")
+            return None
+
+    # Если ProjectManager в отдельном файле, добавьте этот метод:
+    def get_project_statistics(self, project_id):
         """Получение статистики проекта"""
-        conn = sqlite3.connect(self.db_path)
-        cursor = conn.cursor()
+        try:
+            project = self.get_project(project_id)
+            if not project:
+                return None
 
-        stats = {
-            'total_scans': 0,
-            'total_hosts': 0,
-            'unique_hosts': 0,
-            'total_vulnerabilities': 0,
-            'critical_vulnerabilities': 0,
-            'first_scan': None,
-            'last_scan': None,
-            'os_distribution': {},
-            'top_vulnerable_hosts': [],
-            'scan_frequency': {}
-        }
+            # Получаем все сканирования проекта
+            scans = self.get_project_scans(project_id)
 
-        # Основная статистика из таблицы projects
-        cursor.execute('''
-            SELECT scan_count, host_count, vulnerability_count, critical_count, 
-                   created_at, last_scan
-            FROM projects 
-            WHERE id = ?
-        ''', (project_id,))
+            # Собираем статистику
+            stats = {
+                'project_name': project.name,
+                'total_scans': len(scans),
+                'total_hosts': project.host_count,
+                'total_vulnerabilities': project.vulnerability_count,
+                'critical_count': project.critical_count,
+                'high_count': 0,  # Нужно добавить подсчет в сканированиях
+                'medium_count': 0,  # Нужно добавить подсчет в сканированиях
+                'low_count': 0,  # Нужно добавить подсчет в сканированиях
+                'last_scan_date': str(project.last_scan),
+                'common_ports': self._get_common_ports(scans),
+                'common_os': self._get_common_os(scans),
+                'scan_timeline': self._get_scan_timeline(scans),
+                'top_vulnerable_hosts': self._get_top_vulnerable_hosts(scans)
+            }
 
-        row = cursor.fetchone()
-        if row:
-            stats['total_scans'] = row[0]
-            stats['total_hosts'] = row[1]
-            stats['total_vulnerabilities'] = row[2]
-            stats['critical_vulnerabilities'] = row[3]
-            stats['first_scan'] = row[4]
-            stats['last_scan'] = row[5]
+            return stats
 
-        # Уникальные хосты
-        cursor.execute('SELECT COUNT(DISTINCT host_ip) FROM project_hosts WHERE project_id = ?', (project_id,))
-        stats['unique_hosts'] = cursor.fetchone()[0] or 0
+        except Exception as e:
+            print(f"Error getting project statistics: {e}")
+            return None
 
-        # Распределение ОС
-        cursor.execute('''
-            SELECT os_type, COUNT(*) as count 
-            FROM project_hosts 
-            WHERE project_id = ? AND os_type IS NOT NULL AND os_type != 'Неизвестно'
-            GROUP BY os_type 
-            ORDER BY count DESC
-        ''', (project_id,))
+    def _get_common_ports(self, scans):
+        """Получение наиболее частых портов"""
+        port_counter = {}
+        for scan in scans:
+            if 'open_ports' in scan.scan_data:
+                for port in scan.scan_data['open_ports']:
+                    port_counter[port] = port_counter.get(port, 0) + 1
 
-        for os_type, count in cursor.fetchall():
-            stats['os_distribution'][os_type] = count
+        sorted_ports = sorted(port_counter.items(), key=lambda x: x[1], reverse=True)
+        return [port for port, count in sorted_ports[:10]]
 
-        # Самые уязвимые хосты (из последних сканирований)
-        cursor.execute('''
-            SELECT host_ip, COUNT(*) as vuln_count
-            FROM (
-                SELECT host_ip
-                FROM project_hosts 
-                WHERE project_id = ?
-            ) hosts
-            GROUP BY host_ip
-            ORDER BY vuln_count DESC
-            LIMIT 10
-        ''', (project_id,))
+    def _get_common_os(self, scans):
+        """Получение наиболее частых ОС"""
+        os_counter = {}
+        for scan in scans:
+            if 'os_info' in scan.scan_data and 'os_type' in scan.scan_data['os_info']:
+                os_type = scan.scan_data['os_info']['os_type']
+                if os_type != 'Неизвестно':
+                    os_counter[os_type] = os_counter.get(os_type, 0) + 1
 
-        for host_ip, vuln_count in cursor.fetchall():
-            stats['top_vulnerable_hosts'].append({'host': host_ip, 'vulnerabilities': vuln_count})
+        sorted_os = sorted(os_counter.items(), key=lambda x: x[1], reverse=True)
+        return [os for os, count in sorted_os[:5]]
 
-        # Частота сканирований по дням
-        cursor.execute('''
-            SELECT DATE(scan_time) as scan_date, COUNT(*) as scan_count
-            FROM scan_results 
-            WHERE project_id = ?
-            GROUP BY DATE(scan_time)
-            ORDER BY scan_date
-        ''', (project_id,))
+    def _get_scan_timeline(self, scans):
+        """Получение таймлайна сканирований"""
+        timeline = []
+        for scan in scans[:30]:  # Последние 30 сканирований
+            timeline.append({
+                'date': str(scan.created_at),
+                'vulnerabilities': scan.scan_data.get('vulnerability_count', 0),
+                'hosts': scan.scan_data.get('host_count', 0)
+            })
+        return timeline
 
-        for scan_date, scan_count in cursor.fetchall():
-            stats['scan_frequency'][scan_date] = scan_count
+    def _get_top_vulnerable_hosts(self, scans):
+        """Получение самых уязвимых хостов"""
+        host_vulnerabilities = {}
+        for scan in scans:
+            if 'hosts' in scan.scan_data:
+                for host in scan.scan_data['hosts']:
+                    if host.get('alive'):
+                        ip = host.get('ip', '')
+                        vulns = len(host.get('vulnerabilities', []))
+                        if ip:
+                            host_vulnerabilities[ip] = max(host_vulnerabilities.get(ip, 0), vulns)
 
-        conn.close()
-        return stats
+        sorted_hosts = sorted(host_vulnerabilities.items(), key=lambda x: x[1], reverse=True)
+        return [{'host': host, 'vulnerabilities': count} for host, count in sorted_hosts[:10]]
 
     def export_project(self, project_id: int, export_format: str = 'zip') -> str:
         """Экспорт проекта в архив"""

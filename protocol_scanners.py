@@ -110,6 +110,22 @@ class ProtocolScanner:
 
         banner_lower = banner.lower()
 
+        # Windows версии (улучшенные паттерны)
+        windows_patterns = {
+            'windows server 2022': r'windows[\s_-]?server[\s_-]?2022',
+            'windows server 2019': r'windows[\s_-]?server[\s_-]?2019',
+            'windows server 2016': r'windows[\s_-]?server[\s_-]?2016',
+            'windows server 2012': r'windows[\s_-]?server[\s_-]?2012',
+            'windows 11': r'(windows[\s_-]?11|windows[\s_-]?nt[\s_-]?10\.0.*22000)',
+            'windows 10': r'(windows[\s_-]?10|windows[\s_-]?nt[\s_-]?10\.0)',
+            'windows 8.1': r'windows[\s_-]?8\.1',
+            'windows 8': r'windows[\s_-]?8',
+            'windows 7': r'windows[\s_-]?7',
+            'windows vista': r'windows[\s_-]?vista',
+            'windows xp': r'windows[\s_-]?xp',
+            'windows 2000': r'windows[\s_-]?2000'
+        }
+
         # Linux дистрибутивы
         linux_patterns = {
             'ubuntu': r'ubuntu[/\s]?([\d\.]+)',
@@ -118,19 +134,22 @@ class ProtocolScanner:
             'redhat': r'red.?hat[/\s]?([\d\.]+)',
             'fedora': r'fedora[/\s]?([\d\.]+)',
             'suse': r'suse[/\s]?([\d\.]+)',
-            'alpine': r'alpine[/\s]?([\d\.]+)'
+            'alpine': r'alpine[/\s]?([\d\.]+)',
+            'arch': r'arch[\s_-]?linux'
         }
 
-        # Windows версии
-        windows_patterns = {
-            'windows server 2019': r'windows[\s_-]?server[\s_-]?2019',
-            'windows server 2016': r'windows[\s_-]?server[\s_-]?2016',
-            'windows server 2012': r'windows[\s_-]?server[\s_-]?2012',
-            'windows 10': r'windows[\s_-]?10',
-            'windows 11': r'windows[\s_-]?11',
-            'windows 8': r'windows[\s_-]?8',
-            'windows 7': r'windows[\s_-]?7'
-        }
+        # Проверка Windows (в первую очередь, так как это приоритет)
+        for win_ver, pattern in windows_patterns.items():
+            if re.search(pattern, banner_lower, re.IGNORECASE):
+                os_info['os_type'] = 'Windows'
+                os_info['vendor'] = 'Microsoft'
+                os_info['os_version'] = win_ver
+
+                # Дополнительная информация для Windows 11
+                if 'windows 11' in win_ver:
+                    if '22000' in banner:
+                        os_info['os_version'] = 'Windows 11 (Build 22000+)'
+                return os_info
 
         # Проверка Linux
         for distro, pattern in linux_patterns.items():
@@ -141,18 +160,24 @@ class ProtocolScanner:
                 os_info['os_version'] = match.group(1) if match.group(1) else ''
                 return os_info
 
-        # Проверка Windows
-        for win_ver, pattern in windows_patterns.items():
-            if re.search(pattern, banner_lower, re.IGNORECASE):
-                os_info['os_type'] = 'Windows'
-                os_info['vendor'] = 'Microsoft'
-                os_info['os_version'] = win_ver
-                return os_info
-
         # Общие паттерны
-        if 'microsoft' in banner_lower or 'windows' in banner_lower:
+        if 'microsoft' in banner_lower:
             os_info['os_type'] = 'Windows'
             os_info['vendor'] = 'Microsoft'
+            # Пытаемся извлечь версию Windows из баннера
+            win_ver_match = re.search(r'windows[\s_-]?(nt[\s_-])?([\d\.]+)', banner_lower, re.IGNORECASE)
+            if win_ver_match:
+                version = win_ver_match.group(2)
+                if version == '10.0':
+                    os_info['os_version'] = 'Windows 10/11'
+                elif version == '6.3':
+                    os_info['os_version'] = 'Windows 8.1'
+                elif version == '6.2':
+                    os_info['os_version'] = 'Windows 8'
+                elif version == '6.1':
+                    os_info['os_version'] = 'Windows 7'
+                elif version == '6.0':
+                    os_info['os_version'] = 'Windows Vista'
 
         elif 'linux' in banner_lower:
             os_info['os_type'] = 'Linux'
@@ -179,6 +204,17 @@ class ProtocolScanner:
             if kernel_match:
                 os_info['additional_info'] = f"Ядро: {kernel_match.group(1)}"
 
+        # Пытаемся определить по характерным строкам
+        if 'win11' in banner_lower or 'windows-11' in banner_lower:
+            os_info['os_type'] = 'Windows'
+            os_info['vendor'] = 'Microsoft'
+            os_info['os_version'] = 'Windows 11'
+
+        if 'windows_11' in banner_lower or 'windows11' in banner_lower:
+            os_info['os_type'] = 'Windows'
+            os_info['vendor'] = 'Microsoft'
+            os_info['os_version'] = 'Windows 11'
+
         return os_info
 
     @staticmethod
@@ -190,51 +226,106 @@ class ProtocolScanner:
             'os_version': '',
             'vendor': '',
             'accuracy': 'Низкая',
-            'banners': []
+            'banners': [],
+            'ttl_info': {}
         }
 
         try:
-            # Определение по TTL
-            ttl = 64  # Базовый TTL
-            test_port = port if port is not None else 80
-
+            # Определение по TTL через ICMP ping
+            ttl = None
             try:
-                sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                sock.settimeout(2)
-                sock.connect((ip, test_port))
-                ttl = sock.getsockopt(socket.IPPROTO_IP, socket.IP_TTL)
-                sock.close()
+                if platform.system().lower() == 'windows':
+                    cmd = ['ping', '-n', '1', '-w', '1000', ip]
+                else:
+                    cmd = ['ping', '-c', '1', '-W', '1', ip]
+
+                result = subprocess.run(cmd, capture_output=True, text=True, timeout=3)
+
+                if result.returncode == 0:
+                    for line in result.stdout.split('\n'):
+                        if 'TTL=' in line or 'ttl=' in line:
+                            ttl_str = line.lower().split('ttl=')[1].split()[0]
+                            try:
+                                ttl = int(ttl_str)
+                                os_info['ttl_info'] = {'ttl_value': ttl}
+
+                                # Определяем ОС по TTL
+                                if ttl <= 64:
+                                    os_info['os_type'] = 'Linux/Unix'
+                                    os_info['vendor'] = 'Various'
+                                    os_info['accuracy'] = 'Средняя'
+                                    os_info['detected_by'] = 'TTL (<=64)'
+                                elif 65 <= ttl <= 128:
+                                    os_info['os_type'] = 'Windows'
+                                    os_info['vendor'] = 'Microsoft'
+                                    os_info['accuracy'] = 'Средняя'
+                                    os_info['detected_by'] = f'TTL ({ttl})'
+                                    # Уточнение версии Windows по TTL
+                                    if ttl == 128:
+                                        os_info['os_version'] = 'Windows (TTL=128)'
+                                    elif ttl <= 65:
+                                        os_info['os_version'] = 'Windows (TTL≤65)'
+                                elif 129 <= ttl <= 255:
+                                    os_info['os_type'] = 'Cisco/IOS'
+                                    os_info['vendor'] = 'Cisco'
+                                    os_info['accuracy'] = 'Средняя'
+                                    os_info['detected_by'] = f'TTL ({ttl})'
+                            except:
+                                pass
             except:
                 pass
 
-            os_by_ttl = ProtocolScanner.detect_os_by_ttl(ttl)
-            os_info['detected_by'] = 'TTL'
-            os_info['os_type'] = os_by_ttl
-            os_info['accuracy'] = 'Средняя'
-
             # Сбор баннеров с популярных портов
-            common_ports = [21, 22, 25, 80, 110, 143, 443, 445, 3389, 8080]
+            common_ports = [21, 22, 25, 80, 110, 143, 443, 445, 3389, 8080, 135, 139]
 
             for port in common_ports:
                 try:
                     banner = ProtocolScanner.get_banner(ip, port, timeout=2)
                     if banner:
-                        os_info['banners'].append({
+                        banner_info = {
                             'port': port,
-                            'banner': banner[:500]
-                        })
+                            'banner': banner[:500],
+                            'service': ServiceScanner._get_service_by_port(port)
+                        }
+                        os_info['banners'].append(banner_info)
 
                         # Анализ баннера
                         banner_os_info = ProtocolScanner.detect_os_by_banner(banner)
                         if banner_os_info['os_type'] != 'Неизвестно':
-                            os_info['detected_by'] = 'Banner'
+                            os_info['detected_by'] = f'Banner (port {port})'
                             os_info['os_type'] = banner_os_info['os_type']
-                            os_info['os_version'] = banner_os_info['os_version']
-                            os_info['vendor'] = banner_os_info['vendor']
+                            os_info['os_version'] = banner_os_info['os_version'] or os_info['os_version']
+                            os_info['vendor'] = banner_os_info['vendor'] or os_info['vendor']
                             os_info['accuracy'] = 'Высокая'
+
+                            # Особенная обработка для RDP (порт 3389)
+                            if port == 3389 and 'Windows' in os_info['os_type']:
+                                os_info['accuracy'] = 'Очень высокая'
+                                if not os_info['os_version']:
+                                    os_info['os_version'] = 'Windows (RDP доступен)'
                             break
                 except:
                     continue
+
+            # Если не определили ОС, пробуем дополнительные методы
+            if os_info['os_type'] == 'Неизвестно':
+                # Пробуем SMB порты (135, 139, 445)
+                for port in [135, 139, 445]:
+                    try:
+                        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                        sock.settimeout(2)
+                        result = sock.connect_ex((ip, port))
+                        sock.close()
+
+                        if result == 0:
+                            os_info['os_type'] = 'Windows'
+                            os_info['vendor'] = 'Microsoft'
+                            os_info['detected_by'] = f'Open port {port} (SMB)'
+                            os_info['accuracy'] = 'Высокая'
+                            os_info['os_version'] = 'Windows (SMB доступен)'
+                            break
+                    except:
+                        continue
 
         except Exception as e:
             pass
@@ -1374,6 +1465,19 @@ class ServiceScanner:
     """Универсальный сканер служб с определением ОС"""
 
     @staticmethod
+    def _get_service_by_port(port: int) -> str:
+        """Получение названия сервиса по порту"""
+        service_map = {
+            21: 'FTP', 22: 'SSH', 23: 'Telnet', 25: 'SMTP',
+            53: 'DNS', 80: 'HTTP', 110: 'POP3', 143: 'IMAP',
+            443: 'HTTPS', 445: 'SMB', 3306: 'MySQL', 3389: 'RDP',
+            5432: 'PostgreSQL', 5900: 'VNC', 6379: 'Redis',
+            8080: 'HTTP-Alt', 8443: 'HTTPS-Alt', 27017: 'MongoDB',
+            135: 'MSRPC', 139: 'NetBIOS'
+        }
+        return service_map.get(port, f'Unknown ({port})')
+
+    @staticmethod
     def scan_host(ip: str) -> Dict[str, Any]:
         """Комплексное сканирование хоста"""
         results = {
@@ -1383,21 +1487,19 @@ class ServiceScanner:
             'services': {},
             'vulnerabilities': [],
             'recommendations': [],
-            'scan_time': time.strftime("%Y-%m-%d %H:%M:%S")
+            'scan_time': time.strftime("%Y-%m-%d %H:%M:%S"),
+            'scan_summary': {}
         }
 
         # Сканируем основные порты
         common_ports = [
             (21, 'FTP'), (22, 'SSH'), (23, 'Telnet'), (25, 'SMTP'),
             (53, 'DNS'), (80, 'HTTP'), (110, 'POP3'), (143, 'IMAP'),
-            (443, 'HTTPS'), (445, 'SMB'), (3306, 'MySQL'), (3389, 'RDP'),
-            (5432, 'PostgreSQL'), (5900, 'VNC'), (6379, 'Redis'),
-            (8080, 'HTTP-Alt'), (8443, 'HTTPS-Alt'), (27017, 'MongoDB')
+            (443, 'HTTPS'), (445, 'SMB'), (135, 'MSRPC'), (139, 'NetBIOS'),
+            (3306, 'MySQL'), (3389, 'RDP'), (5432, 'PostgreSQL'),
+            (5900, 'VNC'), (6379, 'Redis'), (8080, 'HTTP-Alt'),
+            (8443, 'HTTPS-Alt'), (27017, 'MongoDB')
         ]
-
-        # Улучшаем определение ОС
-        if results['os_info']['os_type'] == 'Неизвестно':
-            results['os_info'] = ServiceScanner._enhance_os_detection(ip)
 
         for port, service_name in common_ports:
             try:
@@ -1433,7 +1535,36 @@ class ServiceScanner:
         # Генерируем рекомендации
         ServiceScanner._generate_recommendations(results)
 
+        # Создаем сводку сканирования
+        ServiceScanner._generate_scan_summary(results)
+
         return results
+
+    @staticmethod
+    def _generate_scan_summary(results: Dict[str, Any]) -> None:
+        """Генерация сводки сканирования"""
+        summary = {
+            'total_ports_scanned': 20,  # Мы сканируем 20 портов
+            'open_ports_count': len(results.get('open_ports', [])),
+            'vulnerabilities_count': len(results.get('vulnerabilities', [])),
+            'critical_vulnerabilities': 0,
+            'high_vulnerabilities': 0,
+            'medium_vulnerabilities': 0,
+            'low_vulnerabilities': 0
+        }
+
+        # Подсчет уязвимостей по уровню серьезности
+        for vuln in results.get('vulnerabilities', []):
+            if vuln.severity == Severity.CRITICAL:
+                summary['critical_vulnerabilities'] += 1
+            elif vuln.severity == Severity.HIGH:
+                summary['high_vulnerabilities'] += 1
+            elif vuln.severity == Severity.MEDIUM:
+                summary['medium_vulnerabilities'] += 1
+            elif vuln.severity == Severity.LOW:
+                summary['low_vulnerabilities'] += 1
+
+        results['scan_summary'] = summary
 
     @staticmethod
     def _check_vulnerabilities(ip: str, port: int, service_name: str) -> List[Vulnerability]:
@@ -1446,7 +1577,7 @@ class ServiceScanner:
             vulns = FTPScanner.check_ftp_vulnerabilities(ip, port)
         elif service_name == 'Telnet' and port == 23:
             vulns = TelnetScanner.check_telnet_vulnerabilities(ip, port)
-        elif service_name == 'SMB' and port == 445:
+        elif service_name in ['SMB', 'MSRPC', 'NetBIOS']:
             vulns = SMBScanner.check_smb_vulnerabilities(ip, port)
         elif service_name in ['HTTP', 'HTTPS', 'HTTP-Alt', 'HTTPS-Alt']:
             vulns = HTTPScanner.check_web_vulnerabilities(ip, port)
@@ -1464,35 +1595,66 @@ class ServiceScanner:
 
         # Рекомендации на основе ОС
         os_type = results['os_info'].get('os_type', 'Неизвестно')
-        if os_type == 'Windows':
-            recommendations.append("Установите последние обновления безопасности Windows")
-            recommendations.append("Включите брандмауэр Windows и настройте правила")
-        elif 'Linux' in os_type:
-            recommendations.append("Регулярно обновляйте систему: apt update && apt upgrade")
-            recommendations.append("Настройте iptables или firewalld")
-            recommendations.append("Отключите ненужные сервисы и демоны")
+        os_version = results['os_info'].get('os_version', '')
+
+        if 'Windows' in os_type:
+            recommendations.append(f"Установите последние обновления безопасности для {os_version if os_version else 'Windows'}")
+            recommendations.append("Включите брандмауэр Windows и настройте правила доступа")
+            recommendations.append("Включите Windows Defender или установите антивирусное ПО")
+            recommendations.append("Настройте политики безопасности (Local Security Policy)")
+
+            # Проверяем открытые порты Windows
+            open_ports = results.get('open_ports', [])
+            if 3389 in open_ports:
+                recommendations.append("RDP (порт 3389) открыт: используйте VPN, измените порт, включите NLA")
+            if 445 in open_ports or 139 in open_ports or 135 in open_ports:
+                recommendations.append("SMB порты открыты: отключите SMBv1, ограничьте доступ по сети")
+
+        elif 'Linux' in os_type or 'Unix' in os_type:
+            recommendations.append(f"Регулярно обновляйте систему: apt update && apt upgrade (для Debian/Ubuntu)")
+            recommendations.append("Настройте iptables или firewalld для фильтрации трафика")
+            recommendations.append("Отключите ненужные сервисы: systemctl disable <service>")
+            recommendations.append("Используйте сложные пароли и SSH ключи вместо паролей")
 
         # Рекомендации на основе открытых портов
         open_ports = results.get('open_ports', [])
-        if 22 in open_ports:
-            recommendations.append("Для SSH: используйте ключи вместо паролей, измените порт по умолчанию")
-        if 3389 in open_ports:
-            recommendations.append("Для RDP: используйте VPN, включите NLA, измените порт")
-        if 21 in open_ports:
-            recommendations.append("Для FTP: перейдите на SFTP или FTPS, отключите анонимный доступ")
-        if 80 in open_ports and 443 not in open_ports:
-            recommendations.append("Включите HTTPS (SSL/TLS) для веб-сервера")
+        services = results.get('services', {})
+
+        for port in open_ports:
+            service_name = services.get(port, '')
+
+            if port == 22:
+                recommendations.append("SSH: используйте ключи аутентификации, измените порт по умолчанию")
+            elif port == 21:
+                recommendations.append("FTP: перейдите на SFTP или FTPS, отключите анонимный доступ")
+            elif port == 23:
+                recommendations.append("Telnet: НЕМЕДЛЕННО отключите и используйте SSH")
+            elif port == 80 and 443 not in open_ports:
+                recommendations.append("HTTP без HTTPS: включите SSL/TLS шифрование")
+            elif port == 3306:
+                recommendations.append("MySQL: ограничьте доступ по IP, используйте сложные пароли")
+            elif port == 3389:
+                recommendations.append("RDP: крайне опасно! Используйте VPN и двухфакторную аутентификацию")
 
         # Рекомендации на основе уязвимостей
         vulnerabilities = results.get('vulnerabilities', [])
         critical_vulns = [v for v in vulnerabilities if v.severity == Severity.CRITICAL]
+        high_vulns = [v for v in vulnerabilities if v.severity == Severity.HIGH]
+
         if critical_vulns:
-            recommendations.append(f"НЕМЕДЛЕННО устраните {len(critical_vulns)} критических уязвимостей")
+            recommendations.append(f"СРОЧНО устраните {len(critical_vulns)} критических уязвимостей!")
+            for vuln in critical_vulns[:3]:  # Показываем только первые 3
+                recommendations.append(f"  - {vuln.cve_id}: {vuln.description}")
+
+        if high_vulns:
+            recommendations.append(f"Приоритетно устраните {len(high_vulns)} высокоуровневых уязвимостей")
 
         # Общие рекомендации
         recommendations.append("Регулярно делайте резервные копии важных данных")
         recommendations.append("Настройте мониторинг и алертирование о подозрительной активности")
-        recommendations.append("Проводите регулярные аудиты безопасности")
+        recommendations.append("Проводите регулярные аудиты безопасности (минимум раз в квартал)")
+        recommendations.append("Обучите персонал основам кибербезопасности")
+        recommendations.append("Используйте менеджер паролей и двухфакторную аутентификацию")
 
         results['recommendations'] = recommendations
 
@@ -1542,7 +1704,7 @@ class ServiceScanner:
             else:
                 cmd = ['ping', '-c', '1', '-W', '1', ip]
 
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=2)
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=3)
 
             if result.returncode == 0:
                 for line in result.stdout.split('\n'):
@@ -1557,6 +1719,7 @@ class ServiceScanner:
                             elif 65 <= ttl <= 128:
                                 os_info['os_type'] = 'Windows'
                                 os_info['vendor'] = 'Microsoft'
+                                os_info['os_version'] = f'Windows (TTL={ttl})'
                             elif 129 <= ttl <= 255:
                                 os_info['os_type'] = 'Cisco/IOS'
                                 os_info['vendor'] = 'Cisco'
@@ -1573,15 +1736,11 @@ class ServiceScanner:
         os_info = {'os_type': 'Не определено'}
 
         # Проверяем характерные порты для разных ОС
-        common_ports = [
-            (22, 'Linux/Unix'),  # SSH
-            (445, 'Windows'),    # SMB
-            (3389, 'Windows'),   # RDP
-            (111, 'Linux/Unix'), # RPC
-            (2049, 'Linux/Unix') # NFS
-        ]
+        windows_ports = [135, 139, 445, 3389, 49152, 49153]  # Windows-specific ports
+        linux_ports = [22, 111, 2049, 631]  # Linux/Unix характерные порты
 
-        for port, os_type in common_ports:
+        # Сначала проверяем Windows порты
+        for port in windows_ports:
             try:
                 sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                 sock.settimeout(1)
@@ -1589,10 +1748,25 @@ class ServiceScanner:
                 sock.close()
 
                 if result == 0:
-                    os_info['os_type'] = os_type
-                    if os_type == 'Windows':
-                        os_info['vendor'] = 'Microsoft'
-                    break
+                    os_info['os_type'] = 'Windows'
+                    os_info['vendor'] = 'Microsoft'
+                    os_info['os_version'] = f'Windows (порт {port} открыт)'
+                    return os_info
+            except:
+                continue
+
+        # Затем Linux порты
+        for port in linux_ports:
+            try:
+                sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                sock.settimeout(1)
+                result = sock.connect_ex((ip, port))
+                sock.close()
+
+                if result == 0:
+                    os_info['os_type'] = 'Linux/Unix'
+                    os_info['vendor'] = 'Various'
+                    return os_info
             except:
                 continue
 
@@ -1604,7 +1778,7 @@ class ServiceScanner:
         os_info = {'os_type': 'Не определено'}
 
         # Пробуем получить баннеры с характерных портов
-        ports_to_check = [22, 25, 80, 443, 445, 3389]
+        ports_to_check = [22, 25, 80, 443, 445, 3389, 21, 23]
 
         for port in ports_to_check:
             try:
@@ -1613,7 +1787,7 @@ class ServiceScanner:
                     banner_os_info = ProtocolScanner.detect_os_by_banner(banner)
                     if banner_os_info['os_type'] != 'Неизвестно':
                         os_info.update(banner_os_info)
-                        break
+                        return os_info
             except:
                 continue
 

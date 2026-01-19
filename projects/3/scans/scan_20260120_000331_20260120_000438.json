@@ -1,0 +1,49 @@
+{
+  "target": "127.0.0.1",
+  "start_time": "2026-01-20T00:04:38.293380",
+  "hosts": [
+    {
+      "ip": "127.0.0.1",
+      "alive": true,
+      "response_time": 0.16570091247558594,
+      "open_ports": [
+        445,
+        135
+      ],
+      "services": {
+        "445": "SMB",
+        "135": "MSRPC"
+      },
+      "vulnerabilities": [],
+      "os_info": {
+        "os_type": "Windows",
+        "detected_by": "ServiceScanner",
+        "details": {
+          "detected_by": "TTL (128)",
+          "os_type": "Windows",
+          "os_version": "Windows (TTL=128)",
+          "vendor": "Microsoft",
+          "accuracy": "Средняя",
+          "banners": [],
+          "ttl_info": {
+            "ttl_value": 128
+          }
+        }
+      }
+    }
+  ],
+  "summary": {
+    "total_hosts": 1,
+    "alive_hosts": 1,
+    "os_detected": {
+      "Windows": 1
+    },
+    "open_ports": 2,
+    "vulnerabilities": 0,
+    "critical_vulns": 0,
+    "high_vulns": 0,
+    "medium_vulns": 0,
+    "low_vulns": 0
+  },
+  "duration": 56.141992
+}

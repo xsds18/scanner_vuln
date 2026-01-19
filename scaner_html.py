@@ -29,6 +29,8 @@ from tkinter import font as tkfont
 import tkinter.ttk as ttk
 import datetime
 
+from stats_manager import StatsManager
+
 from project_manager import ProjectManager, Project, ScanResult, ProjectStatus
 from protocol_scanners import (
     ProtocolScanner, SSHScanner, SMBScanner, HTTPScanner,
@@ -499,196 +501,498 @@ class ProjectDialog(tk.Toplevel):
         self.destroy()
 
 
-class ScanHistoryDialog(tk.Toplevel):
-    """Диалог истории сканирований проекта"""
+class ScanHistoryDialog:
+     """Диалог истории сканирований проекта"""
 
-    def __init__(self, parent, project_manager, project_id):
-        super().__init__(parent)
+     def __init__(self, parent, project_manager, project_id):
+         self.parent = parent
+         self.project_manager = project_manager
+         self.project_id = project_id
 
-        self.project_manager = project_manager
-        self.project_id = project_id
-        self.project = project_manager.get_project(project_id)
+         self.dialog = tk.Toplevel(parent)
+         self.dialog.title("История сканирований")
+         self.dialog.geometry("1000x700")
+         self.dialog.transient(parent)
+         self.dialog.grab_set()
 
-        self.title(f"История сканирований: {self.project.name}")
-        self.geometry("800x600")
+         # Центрирование
+         self.center_dialog(parent)
 
-        # Центрирование окна
-        self.update_idletasks()
-        x = parent.winfo_x() + (parent.winfo_width() // 2) - (800 // 2)
-        y = parent.winfo_y() + (parent.winfo_height() // 2) - (600 // 2)
-        self.geometry(f"800x600+{x}+{y}")
+         # Получаем проект и сканирования
+         self.project = self.project_manager.get_project(project_id)
+         self.scans = self.project_manager.get_project_scans(project_id) if self.project else []
 
-        self.create_widgets()
-        self.load_scans()
+         print(f"[DEBUG] Found {len(self.scans)} scans for project {project_id}")
 
-        # Блокируем родительское окно
-        self.transient(parent)
-        self.grab_set()
+         self.create_widgets()
 
-    def create_widgets(self):
-        """Создание виджетов диалога"""
-        main_frame = ttk.Frame(self, padding="10")
-        main_frame.pack(fill=tk.BOTH, expand=True)
+     def load_scan_from_file(self, file_path):
+         """Загрузка данных сканирования из файла"""
+         try:
+             print(f"[DEBUG] Loading scan from file: {file_path}")
 
-        # Заголовок
-        title_frame = ttk.Frame(main_frame)
-        title_frame.pack(fill=tk.X, pady=(0, 10))
+             if not os.path.exists(file_path):
+                 print(f"[ERROR] File not found: {file_path}")
+                 return None
 
-        title_label = tk.Label(
-            title_frame,
-            text=f"История сканирований: {self.project.name}",
-            font=tkfont.Font(family="Segoe UI", size=14, weight="bold"),
-            fg="#007acc",
-            bg="#2b2b2b"
-        )
-        title_label.pack(side=tk.LEFT)
+             with open(file_path, 'r', encoding='utf-8') as f:
+                 import json
+                 data = json.load(f)
 
-        # Статистика
-        stats = self.project_manager.get_project_statistics(self.project_id)
+             print(f"[DEBUG] Successfully loaded scan data from file")
+             print(f"[DEBUG] Data type: {type(data)}")
+             print(f"[DEBUG] Data keys: {data.keys() if isinstance(data, dict) else 'Not a dict'}")
 
-        stats_frame = ttk.LabelFrame(main_frame, text="Статистика проекта", padding="10")
-        stats_frame.pack(fill=tk.X, pady=(0, 10))
+             return data
 
-        stats_grid = ttk.Frame(stats_frame)
-        stats_grid.pack(fill=tk.X)
+         except Exception as e:
+             print(f"[ERROR] Error loading scan from file {file_path}: {e}")
+             import traceback
+             print(f"[ERROR] Traceback: {traceback.format_exc()}")
+             return None
 
-        stats_data = [
-            ("Всего сканирований:", str(stats['total_scans'])),
-            ("Уникальных хостов:", str(stats['unique_hosts'])),
-            ("Всего уязвимостей:", str(stats['total_vulnerabilities'])),
-            ("Критических:", str(stats['critical_vulnerabilities'])),
-            ("Первое сканирование:", stats['first_scan'] or "Нет данных"),
-            ("Последнее сканирование:", stats['last_scan'] or "Нет данных"),
-        ]
+     def get_scan_data(self, scan):
+         """Получение полных данных сканирования"""
+         try:
+             print(f"[DEBUG] Getting full scan data for scan ID: {scan.id}")
 
-        for i, (label, value) in enumerate(stats_data):
-            ttk.Label(stats_grid, text=label, font=('Arial', 9, 'bold')).grid(
-                row=i, column=0, sticky=tk.W, padx=(0, 10), pady=2
-            )
-            ttk.Label(stats_grid, text=value).grid(
-                row=i, column=1, sticky=tk.W, pady=2
-            )
+             # 1. Пробуем загрузить из файла (основной источник)
+             file_path = getattr(scan, 'file_path', None)
+             if file_path and os.path.exists(file_path):
+                 print(f"[DEBUG] Loading from file path: {file_path}")
+                 file_data = self.load_scan_from_file(file_path)
+                 if file_data:
+                     # Обогащаем данные метаинформацией
+                     file_data['id'] = scan.id
+                     file_data['name'] = getattr(scan, 'name', f'Сканирование {scan.id}')
+                     file_data['target'] = getattr(scan, 'target', 'Неизвестно')
+                     file_data['scan_time'] = getattr(scan, 'scan_time', 'Неизвестно')
+                     file_data['duration'] = getattr(scan, 'duration', 0)
+                     return file_data
 
-        # Таблица сканирований
-        table_frame = ttk.LabelFrame(main_frame, text="Сканирования", padding="10")
-        table_frame.pack(fill=tk.BOTH, expand=True)
+             # 2. Если нет файла или не удалось загрузить, пробуем другие источники
+             print(f"[DEBUG] File not found or could not load, trying alternatives...")
 
-        # Панель инструментов таблицы
-        toolbar = ttk.Frame(table_frame)
-        toolbar.pack(fill=tk.X, pady=(0, 10))
+             # Пробуем получить данные из атрибутов объекта
+             scan_data = {}
 
-        ttk.Button(
-            toolbar,
-            text="Обновить",
-            command=self.load_scans
-        ).pack(side=tk.LEFT, padx=(0, 10))
+             # Основные атрибуты
+             scan_data['id'] = scan.id
+             scan_data['name'] = getattr(scan, 'name', f'Сканирование {scan.id}')
+             scan_data['target'] = getattr(scan, 'target', 'Неизвестно')
+             scan_data['scan_time'] = getattr(scan, 'scan_time', 'Неизвестно')
+             scan_data['duration'] = getattr(scan, 'duration', 0)
 
-        ttk.Button(
-            toolbar,
-            text="Загрузить выбранное",
-            command=self.load_selected_scan
-        ).pack(side=tk.LEFT, padx=(0, 10))
+             # Summary из атрибутов
+             summary = getattr(scan, 'summary', {})
+             if not summary:
+                 summary = {
+                     'total_hosts': getattr(scan, 'host_count', 0),
+                     'alive_hosts': 0,
+                     'open_ports': 0,
+                     'vulnerabilities': getattr(scan, 'vulnerability_count', 0),
+                     'critical_vulns': getattr(scan, 'critical_count', 0),
+                     'high_vulns': 0,
+                     'medium_vulns': 0,
+                     'low_vulns': 0
+                 }
+             scan_data['summary'] = summary
 
-        ttk.Button(
-            toolbar,
-            text="Экспорт проекта",
-            command=self.export_project
-        ).pack(side=tk.LEFT)
+             # Пустой список хостов (если не удалось загрузить)
+             scan_data['hosts'] = []
 
-        # Таблица
-        columns = ('ID', 'Название', 'Цель', 'Время', 'Хостов', 'Уязвимости', 'Критические', 'Длительность')
-        self.scans_tree = ttk.Treeview(
-            table_frame,
-            columns=columns,
-            show='headings',
-            height=15
-        )
+             print(f"[DEBUG] Created basic scan data structure")
+             return scan_data
 
-        column_widths = {
-            'ID': 50, 'Название': 150, 'Цель': 120, 'Время': 150,
-            'Хостов': 80, 'Уязвимости': 100, 'Критические': 100, 'Длительность': 100
-        }
+         except Exception as e:
+             print(f"[ERROR] Error in get_scan_data: {e}")
+             import traceback
+             traceback.print_exc()
+             return None
 
-        for col in columns:
-            self.scans_tree.heading(col, text=col)
-            self.scans_tree.column(col, width=column_widths.get(col, 100))
+     def center_dialog(self, parent):
+         """Центрирование диалога"""
+         self.dialog.update_idletasks()
+         width = self.dialog.winfo_width()
+         height = self.dialog.winfo_height()
+         x = parent.winfo_x() + (parent.winfo_width() // 2) - (width // 2)
+         y = parent.winfo_y() + (parent.winfo_height() // 2) - (height // 2)
+         self.dialog.geometry(f"+{x}+{y}")
 
-        # Полоса прокрутки
-        scrollbar = ttk.Scrollbar(table_frame, orient=tk.VERTICAL, command=self.scans_tree.yview)
-        self.scans_tree.configure(yscrollcommand=scrollbar.set)
+     def create_widgets(self):
+         """Создание виджетов диалога"""
+         # Основной контейнер
+         main_frame = ttk.Frame(self.dialog, padding="10")
+         main_frame.pack(fill=tk.BOTH, expand=True)
 
-        self.scans_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+         # Заголовок
+         if self.project:
+             title_text = f"📋 История сканирований: {self.project.name}"
+         else:
+             title_text = "📋 История сканирований"
 
-        # Кнопки внизу
-        button_frame = ttk.Frame(main_frame)
-        button_frame.pack(fill=tk.X, pady=(10, 0))
+         title_label = tk.Label(
+             main_frame,
+             text=title_text,
+             font=('Arial', 14, 'bold'),
+             fg='#007acc',
+             bg='#2b2b2b'
+         )
+         title_label.pack(pady=(0, 10))
 
-        ttk.Button(
-            button_frame,
-            text="Закрыть",
-            command=self.destroy
-        ).pack(side=tk.RIGHT)
+         # Общая статистика
+         if self.project:
+             self.create_stats_section(main_frame)
 
-    def load_scans(self):
-        """Загрузка списка сканирований"""
-        # Очищаем таблицу
-        for item in self.scans_tree.get_children():
-            self.scans_tree.delete(item)
+         # Разделитель
+         ttk.Separator(main_frame, orient='horizontal').pack(fill=tk.X, pady=10)
 
-        # Загружаем сканирования
-        scans = self.project_manager.get_project_scans(self.project_id)
+         # Список сканирований
+         self.create_scans_list(main_frame)
 
-        for scan in scans:
-            duration = f"{scan.duration:.1f}s" if scan.duration else "N/A"
-            scan_time = scan.scan_time[:19] if scan.scan_time else "N/A"
+         # Кнопки
+         self.create_buttons(main_frame)
 
-            self.scans_tree.insert('', 'end', values=(
-                scan.id,
-                scan.name,
-                scan.target,
-                scan_time,
-                scan.host_count,
-                scan.vulnerability_count,
-                scan.critical_count,
-                duration
-            ))
+     def create_stats_section(self, parent):
+         """Создание секции статистики"""
+         stats_frame = ttk.LabelFrame(parent, text="Общая статистика проекта", padding="10")
+         stats_frame.pack(fill=tk.X, pady=(0, 10))
 
-    def load_selected_scan(self):
-        """Загрузка выбранного сканирования"""
-        selection = self.scans_tree.selection()
-        if not selection:
-            messagebox.showwarning("Внимание", "Выберите сканирование из списка")
-            return
+         # Получаем статистику, но если None - используем данные из проекта
+         stats = None
+         if hasattr(self.project_manager, 'get_project_statistics'):
+             stats = self.project_manager.get_project_statistics(self.project_id)
 
-        item = self.scans_tree.item(selection[0])
-        scan_id = item['values'][0]
+         if stats:
+             # Используем статистику если она есть
+             stats_data = [
+                 ("Всего сканирований:", str(stats.get('total_scans', len(self.scans)))),
+                 ("Уникальных хостов:", str(stats.get('total_hosts', getattr(self.project, 'host_count', 0)))),
+                 ("Всего уязвимостей:",
+                  str(stats.get('total_vulnerabilities', getattr(self.project, 'vulnerability_count', 0)))),
+                 ("Критических уязвимостей:",
+                  str(stats.get('critical_count', getattr(self.project, 'critical_count', 0)))),
+             ]
+         else:
+             # Используем данные из проекта
+             stats_data = [
+                 ("Всего сканирований:", str(self.project.scan_count)),
+                 ("Уникальных хостов:", str(getattr(self.project, 'host_count', 0))),
+                 ("Всего уязвимостей:", str(getattr(self.project, 'vulnerability_count', 0))),
+                 ("Критических уязвимостей:", str(getattr(self.project, 'critical_count', 0))),
+             ]
 
-        try:
-            scan_data = self.project_manager.load_scan_data(scan_id)
-            # Передаем данные в главное окно
-            self.master.load_scan_from_history(scan_data)
-            self.destroy()
-        except Exception as e:
-            messagebox.showerror("Ошибка", f"Не удалось загрузить сканирование: {str(e)}")
+         # Создаем сетку для статистики
+         stats_grid = ttk.Frame(stats_frame)
+         stats_grid.pack(fill=tk.X, padx=10, pady=10)
 
-    def export_project(self):
-        """Экспорт проекта"""
-        try:
-            export_file = self.project_manager.export_project(self.project_id)
-            messagebox.showinfo(
-                "Успех",
-                f"Проект экспортирован в файл:\n{export_file}\n\n"
-                "Открыть папку с экспортом?"
-            )
+         for i, (label, value) in enumerate(stats_data):
+             row = i % 2
+             col = i // 2 * 2
 
-            # Открываем папку с экспортом
-            export_dir = os.path.dirname(export_file)
-            webbrowser.open(f"file://{export_dir}")
+             # Метка
+             ttk.Label(
+                 stats_grid,
+                 text=label,
+                 font=('Arial', 10, 'bold'),
+                 foreground='#cccccc',
+                 background='#2b2b2b'
+             ).grid(row=row, column=col, sticky=tk.W, padx=(0, 10), pady=5)
 
-        except Exception as e:
-            messagebox.showerror("Ошибка", f"Не удалось экспортировать проект: {str(e)}")
+             # Значение
+             ttk.Label(
+                 stats_grid,
+                 text=value,
+                 font=('Arial', 10),
+                 foreground='#ffffff',
+                 background='#2b2b2b'
+             ).grid(row=row, column=col + 1, sticky=tk.W, pady=5)
 
+     def create_scans_list(self, parent):
+         """Создание списка сканирований"""
+         # Фрейм для списка
+         list_frame = ttk.Frame(parent)
+         list_frame.pack(fill=tk.BOTH, expand=True)
+
+         # Заголовок
+         ttk.Label(
+             list_frame,
+             text="Список сканирований:",
+             font=('Arial', 11, 'bold')
+         ).pack(anchor=tk.W, pady=(0, 5))
+
+         if not self.scans:
+             # Нет сканирований
+             ttk.Label(
+                 list_frame,
+                 text="Нет данных о сканированиях",
+                 font=('Arial', 10),
+                 foreground='#cccccc'
+             ).pack(pady=20)
+             return
+
+         # Treeview для списка сканирований
+         columns = ('ID', 'Имя', 'Дата', 'Цель', 'Хостов', 'Уязвимостей')
+         self.scans_tree = ttk.Treeview(
+             list_frame,
+             columns=columns,
+             show='headings',
+             height=15
+         )
+
+         # Настройка колонок
+         column_widths = {
+             'ID': 50,
+             'Имя': 150,
+             'Дата': 150,
+             'Цель': 120,
+             'Хостов': 80,
+             'Уязвимостей': 100
+         }
+
+         for col in columns:
+             self.scans_tree.heading(col, text=col)
+             self.scans_tree.column(col, width=column_widths.get(col, 100))
+
+         # Полоса прокрутки
+         scrollbar = ttk.Scrollbar(list_frame, orient=tk.VERTICAL, command=self.scans_tree.yview)
+         self.scans_tree.configure(yscrollcommand=scrollbar.set)
+
+         self.scans_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+         scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+
+         # Заполняем данными
+         self.populate_scans_list()
+
+         # Привязка событий
+         self.scans_tree.bind('<Double-Button-1>', self.on_scan_double_click)
+
+     def populate_scans_list(self):
+         """Заполнение списка сканирований"""
+         for scan in self.scans:
+             try:
+                 # Получаем данные сканирования
+                 scan_data = self.get_scan_data(scan)
+
+                 # Извлекаем информацию
+                 scan_name = getattr(scan, 'name', f'Сканирование {scan.id}')
+                 scan_date = str(getattr(scan, 'created_at', getattr(scan, 'scan_time', 'Неизвестно')))
+                 target = getattr(scan, 'target', 'Неизвестно')
+
+                 # Подсчитываем хосты и уязвимости
+                 if scan_data:
+                     if isinstance(scan_data, dict):
+                         hosts_count = len(scan_data.get('hosts', []))
+                         vulnerabilities_count = sum(
+                             len(h.get('vulnerabilities', []))
+                             for h in scan_data.get('hosts', [])
+                         )
+                     else:
+                         hosts_count = 0
+                         vulnerabilities_count = 0
+                 else:
+                     hosts_count = 0
+                     vulnerabilities_count = 0
+
+                 # Добавляем в дерево
+                 self.scans_tree.insert(
+                     '', 'end',
+                     values=(
+                         scan.id,
+                         scan_name,
+                         scan_date[:19],  # Обрезаем до секунд
+                         target[:30],  # Обрезаем длинные цели
+                         hosts_count,
+                         vulnerabilities_count
+                     )
+                 )
+
+             except Exception as e:
+                 print(f"Ошибка обработки сканирования {scan.id}: {e}")
+                 # Добавляем строку с ошибкой
+                 self.scans_tree.insert(
+                     '', 'end',
+                     values=(
+                         scan.id,
+                         'Ошибка загрузки',
+                         'Неизвестно',
+                         'Ошибка',
+                         0,
+                         0
+                     )
+                 )
+
+     def create_buttons(self, parent):
+         """Создание кнопок"""
+         button_frame = ttk.Frame(parent)
+         button_frame.pack(pady=10)
+
+         # Кнопка загрузки
+         ttk.Button(
+             button_frame,
+             text="Загрузить выбранное сканирование",
+             command=self.load_selected_scan,
+             style='Accent.TButton'
+         ).pack(side=tk.LEFT, padx=(0, 10))
+
+         # Кнопка экспорта
+         ttk.Button(
+             button_frame,
+             text="Экспорт истории",
+             command=self.export_history
+         ).pack(side=tk.LEFT, padx=(0, 10))
+
+         # Кнопка закрытия
+         ttk.Button(
+             button_frame,
+             text="Закрыть",
+             command=self.dialog.destroy
+         ).pack(side=tk.LEFT)
+
+     def on_scan_double_click(self, event):
+         """Обработка двойного клика по сканированию"""
+         self.load_selected_scan()
+
+     def load_selected_scan(self):
+         """Загрузка выбранного сканирования"""
+         selection = self.scans_tree.selection()
+         if not selection:
+             messagebox.showwarning("Внимание", "Выберите сканирование для загрузки")
+             return
+
+         item = self.scans_tree.item(selection[0])
+         scan_id = item['values'][0]  # ID сканирования
+
+         print(f"[DEBUG] Loading scan ID: {scan_id}")
+
+         try:
+             # Получаем объект сканирования
+             scan = self.project_manager.get_scan_result(scan_id)
+             if not scan:
+                 messagebox.showerror("Ошибка", f"Сканирование {scan_id} не найдено")
+                 return
+
+             print(f"[DEBUG] Got scan object")
+
+             # Получаем данные сканирования
+             scan_data = self.get_scan_data(scan)
+
+             if not scan_data:
+                 messagebox.showerror("Ошибка", "Не удалось загрузить данные сканирования")
+                 return
+
+             print(f"[DEBUG] Successfully got scan data")
+
+             # Закрываем диалог
+             self.dialog.destroy()
+
+             # Возвращаем данные в главное окно
+             if self.parent and hasattr(self.parent, 'load_scan_from_history'):
+                 print(f"[DEBUG] Calling parent.load_scan_from_history")
+                 self.parent.load_scan_from_history(scan_data)
+             else:
+                 print(f"[ERROR] Parent or load_scan_from_history not found")
+                 messagebox.showerror("Ошибка", "Не удалось загрузить сканирование в основной интерфейс")
+
+         except Exception as e:
+             print(f"[ERROR] Error loading scan: {e}")
+             import traceback
+             traceback.print_exc()
+             messagebox.showerror("Ошибка", f"Ошибка загрузки сканирования:\n{str(e)}")
+
+     def export_history(self):
+         """Экспорт истории сканирований"""
+         if not self.scans:
+             messagebox.showinfo("Информация", "Нет данных для экспорта")
+             return
+
+         # Диалог выбора файла
+         filename = filedialog.asksaveasfilename(
+             defaultextension=".txt",
+             filetypes=[("Text files", "*.txt"), ("JSON files", "*.json"), ("All files", "*.*")],
+             initialfile=f"history_{self.project.name if self.project else 'project'}_{datetime.datetime.now().strftime('%Y%m%d')}"
+         )
+
+         if not filename:
+             return
+
+         try:
+             if filename.endswith('.json'):
+                 self.export_to_json(filename)
+             else:
+                 self.export_to_txt(filename)
+
+             messagebox.showinfo("Успех", f"История экспортирована в:\n{filename}")
+
+         except Exception as e:
+             messagebox.showerror("Ошибка", f"Ошибка экспорта:\n{str(e)}")
+
+     def export_to_txt(self, filename):
+         """Экспорт в TXT формат"""
+         with open(filename, 'w', encoding='utf-8') as f:
+             f.write(f"История сканирований проекта\n")
+             f.write(f"Проект: {self.project.name if self.project else 'Неизвестно'}\n")
+             f.write(f"Дата экспорта: {datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
+             f.write("=" * 60 + "\n\n")
+
+             for scan in self.scans:
+                 scan_name = getattr(scan, 'name', f'Сканирование {scan.id}')
+                 scan_date = str(getattr(scan, 'created_at', getattr(scan, 'scan_time', 'Неизвестно')))
+                 target = getattr(scan, 'target', 'Неизвестно')
+
+                 f.write(f"ID: {scan.id}\n")
+                 f.write(f"Имя: {scan_name}\n")
+                 f.write(f"Дата: {scan_date}\n")
+                 f.write(f"Цель: {target}\n")
+
+                 # Получаем данные сканирования
+                 scan_data = self.get_scan_data(scan)
+                 if scan_data and isinstance(scan_data, dict):
+                     hosts_count = len(scan_data.get('hosts', []))
+                     vulnerabilities_count = sum(
+                         len(h.get('vulnerabilities', []))
+                         for h in scan_data.get('hosts', [])
+                     )
+                     f.write(f"Хостов: {hosts_count}\n")
+                     f.write(f"Уязвимостей: {vulnerabilities_count}\n")
+
+                 f.write("-" * 40 + "\n")
+
+     def export_to_json(self, filename):
+         """Экспорт в JSON формат"""
+         export_data = {
+             'export_date': datetime.datetime.now().isoformat(),
+             'project': {
+                 'id': self.project.id if self.project else None,
+                 'name': self.project.name if self.project else None,
+                 'scan_count': self.project.scan_count if self.project else 0
+             },
+             'scans': []
+         }
+
+         for scan in self.scans:
+             scan_data = {
+                 'id': scan.id,
+                 'name': getattr(scan, 'name', f'Сканирование {scan.id}'),
+                 'date': str(getattr(scan, 'created_at', getattr(scan, 'scan_time', 'Неизвестно'))),
+                 'target': getattr(scan, 'target', 'Неизвестно')
+             }
+
+             # Базовые данные сканирования (без подробностей)
+             scan_info = self.get_scan_data(scan)
+             if scan_info and isinstance(scan_info, dict):
+                 scan_data['summary'] = {
+                     'hosts_count': len(scan_info.get('hosts', [])),
+                     'vulnerabilities_count': sum(
+                         len(h.get('vulnerabilities', []))
+                         for h in scan_info.get('hosts', [])
+                     )
+                 }
+
+             export_data['scans'].append(scan_data)
+
+         with open(filename, 'w', encoding='utf-8') as f:
+             json.dump(export_data, f, indent=2, ensure_ascii=False, default=str)
 
 class ScannerGUI:
     """Графический интерфейс сканера с поддержкой проектов"""
@@ -702,6 +1006,8 @@ class ScannerGUI:
         self.project_manager = ProjectManager()
         self.current_project = None
         self.current_scan = None
+
+        self.stats_manager = StatsManager()
 
         # Сканер
         self.scanner = NetworkScanner(max_threads=50)
@@ -717,6 +1023,273 @@ class ScannerGUI:
 
         # Центрирование окна
         self.center_window()
+
+    def show_statistics(self):
+        """Показать статистику проекта"""
+        if not self.current_project:
+            messagebox.showwarning("Предупреждение",
+                                   "Выберите проект для просмотра статистики")
+            return
+
+        # Получаем статистику проекта
+        stats = self.stats_manager.get_project_statistics(self.current_project.id)
+
+        if not stats:
+            messagebox.showinfo("Информация", "Нет данных для отображения")
+            return
+
+        # Создаем окно статистики
+        stats_window = tk.Toplevel(self.root)
+        stats_window.title(f"📊 Статистика проекта: {stats.project_name}")
+        stats_window.geometry("1000x800")
+        stats_window.configure(bg=self.colors['bg'])
+
+        # Основной фрейм с прокруткой
+        main_frame = ttk.Frame(stats_window)
+        main_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+
+        canvas = tk.Canvas(main_frame, bg=self.colors['bg'])
+        scrollbar = ttk.Scrollbar(main_frame, orient="vertical", command=canvas.yview)
+        scrollable_frame = ttk.Frame(canvas)
+
+        scrollable_frame.bind(
+            "<Configure>",
+            lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
+        )
+
+        canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
+        canvas.configure(yscrollcommand=scrollbar.set)
+
+        canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+
+        # Заголовок
+        header_label = tk.Label(
+            scrollable_frame,
+            text=f"📊 СТАТИСТИКА ПРОЕКТА: {stats.project_name}",
+            font=('Arial', 18, 'bold'),
+            fg=self.colors['accent'],
+            bg=self.colors['bg']
+        )
+        header_label.pack(pady=(0, 20))
+
+        # Общая статистика
+        general_frame = ttk.LabelFrame(scrollable_frame, text="Общая статистика", padding="15")
+        general_frame.pack(fill=tk.X, padx=5, pady=5)
+
+        # Сетка для общей статистики
+        general_grid = ttk.Frame(general_frame)
+        general_grid.pack(fill=tk.X, padx=10, pady=10)
+
+        general_stats = [
+            ("Всего сканирований:", f"{stats.total_scans}"),
+            ("Уникальных хостов:", f"{stats.total_hosts}"),
+            ("Всего уязвимостей:", f"{stats.total_vulnerabilities}"),
+            ("Последнее сканирование:", stats.last_scan_date),
+        ]
+
+        for i, (label, value) in enumerate(general_stats):
+            row = i % 2
+            col = i // 2 * 2
+
+            # Метка
+            tk.Label(
+                general_grid,
+                text=label,
+                font=('Arial', 10, 'bold'),
+                fg=self.colors['text'],
+                bg=self.colors['bg']
+            ).grid(row=row, column=col, sticky=tk.W, padx=(0, 10), pady=5)
+
+            # Значение
+            tk.Label(
+                general_grid,
+                text=value,
+                font=('Arial', 10),
+                fg=self.colors['fg'],
+                bg=self.colors['bg']
+            ).grid(row=row, column=col + 1, sticky=tk.W, pady=5)
+
+        # Статистика уязвимостей
+        vuln_frame = ttk.LabelFrame(scrollable_frame, text="Уязвимости по уровню риска", padding="15")
+        vuln_frame.pack(fill=tk.X, padx=5, pady=10)
+
+        vuln_grid = ttk.Frame(vuln_frame)
+        vuln_grid.pack(fill=tk.X, padx=10, pady=10)
+
+        # Критические
+        crit_label = tk.Label(
+            vuln_grid,
+            text="🔴 Критические:",
+            font=('Arial', 11, 'bold'),
+            fg='#ff4444',
+            bg=self.colors['bg']
+        )
+        crit_label.grid(row=0, column=0, sticky=tk.W, padx=(0, 10))
+
+        crit_value = tk.Label(
+            vuln_grid,
+            text=str(stats.critical_count),
+            font=('Arial', 14, 'bold'),
+            fg='#ff4444',
+            bg=self.colors['bg']
+        )
+        crit_value.grid(row=0, column=1, sticky=tk.W, padx=(0, 30))
+
+        # Высокие
+        high_label = tk.Label(
+            vuln_grid,
+            text="🟠 Высокие:",
+            font=('Arial', 11, 'bold'),
+            fg='#ff8800',
+            bg=self.colors['bg']
+        )
+        high_label.grid(row=1, column=0, sticky=tk.W, padx=(0, 10), pady=5)
+
+        high_value = tk.Label(
+            vuln_grid,
+            text=str(stats.high_count),
+            font=('Arial', 12, 'bold'),
+            fg='#ff8800',
+            bg=self.colors['bg']
+        )
+        high_value.grid(row=1, column=1, sticky=tk.W, padx=(0, 30), pady=5)
+
+        # Средние
+        medium_label = tk.Label(
+            vuln_grid,
+            text="🟡 Средние:",
+            font=('Arial', 11, 'bold'),
+            fg='#ffcc00',
+            bg=self.colors['bg']
+        )
+        medium_label.grid(row=2, column=0, sticky=tk.W, padx=(0, 10), pady=5)
+
+        medium_value = tk.Label(
+            vuln_grid,
+            text=str(stats.medium_count),
+            font=('Arial', 12, 'bold'),
+            fg='#ffcc00',
+            bg=self.colors['bg']
+        )
+        medium_value.grid(row=2, column=1, sticky=tk.W, padx=(0, 30), pady=5)
+
+        # Низкие
+        low_label = tk.Label(
+            vuln_grid,
+            text="🟢 Низкие:",
+            font=('Arial', 11, 'bold'),
+            fg='#44cc44',
+            bg=self.colors['bg']
+        )
+        low_label.grid(row=3, column=0, sticky=tk.W, padx=(0, 10), pady=5)
+
+        low_value = tk.Label(
+            vuln_grid,
+            text=str(stats.low_count),
+            font=('Arial', 12, 'bold'),
+            fg='#44cc44',
+            bg=self.colors['bg']
+        )
+        low_value.grid(row=3, column=1, sticky=tk.W, padx=(0, 30), pady=5)
+
+        # Частые порты
+        if stats.common_ports:
+            ports_frame = ttk.LabelFrame(scrollable_frame, text="Часто встречающиеся порты", padding="15")
+            ports_frame.pack(fill=tk.X, padx=5, pady=10)
+
+            ports_text = ", ".join([f"Port {port}" for port in stats.common_ports])
+            ports_label = tk.Label(
+                ports_frame,
+                text=ports_text,
+                font=('Arial', 10),
+                fg=self.colors['fg'],
+                bg=self.colors['bg'],
+                wraplength=900
+            )
+            ports_label.pack(anchor=tk.W, padx=10, pady=5)
+
+        # Обнаруженные ОС
+        if stats.common_os:
+            os_frame = ttk.LabelFrame(scrollable_frame, text="Обнаруженные операционные системы", padding="15")
+            os_frame.pack(fill=tk.X, padx=5, pady=10)
+
+            os_text = ", ".join(stats.common_os)
+            os_label = tk.Label(
+                os_frame,
+                text=os_text,
+                font=('Arial', 10),
+                fg=self.colors['fg'],
+                bg=self.colors['bg'],
+                wraplength=900
+            )
+            os_label.pack(anchor=tk.W, padx=10, pady=5)
+
+        # Самые уязвимые хосты
+        if stats.top_vulnerable_hosts:
+            hosts_frame = ttk.LabelFrame(scrollable_frame, text="Самые уязвимые хосты", padding="15")
+            hosts_frame.pack(fill=tk.X, padx=5, pady=10)
+
+            for i, host_info in enumerate(stats.top_vulnerable_hosts, 1):
+                host_text = f"{i}. {host_info['host']} - {host_info['vulnerabilities']} уязвимостей"
+                host_label = tk.Label(
+                    hosts_frame,
+                    text=host_text,
+                    font=('Arial', 10),
+                    fg=self.colors['danger'] if host_info['vulnerabilities'] > 5 else self.colors['warning'],
+                    bg=self.colors['bg'],
+                    justify=tk.LEFT
+                )
+                host_label.pack(anchor=tk.W, padx=10, pady=2)
+
+        # Рекомендации
+        rec_frame = ttk.LabelFrame(scrollable_frame, text="Рекомендации", padding="15")
+        rec_frame.pack(fill=tk.X, padx=5, pady=10)
+
+        recommendations = []
+
+        if stats.critical_count > 0:
+            recommendations.append(f"🔴 СРОЧНО исправьте {stats.critical_count} критических уязвимостей!")
+
+        if stats.high_count > 0:
+            recommendations.append(f"🟠 Приоритетно исправьте {stats.high_count} высокоуровневых уязвимостей")
+
+        if stats.total_vulnerabilities > 0:
+            recommendations.append("🛡️ Регулярно обновляйте ПО и патчи безопасности")
+            recommendations.append("🔒 Настройте межсетевые экраны и ограничьте доступ")
+
+        recommendations.append("📊 Продолжайте регулярное сканирование сети")
+        recommendations.append("📚 Обучите персонал основам кибербезопасности")
+
+        for i, rec in enumerate(recommendations, 1):
+            rec_label = tk.Label(
+                rec_frame,
+                text=f"{i}. {rec}",
+                font=('Arial', 10),
+                fg=self.colors['fg'],
+                bg=self.colors['bg'],
+                justify=tk.LEFT
+            )
+            rec_label.pack(anchor=tk.W, padx=10, pady=2)
+
+        # Кнопка закрытия
+        button_frame = ttk.Frame(scrollable_frame)
+        button_frame.pack(pady=20)
+
+        ttk.Button(
+            button_frame,
+            text="Закрыть",
+            command=stats_window.destroy,
+            style='Accent.TButton'
+        ).pack(pady=10)
+
+        # Центрируем окно
+        stats_window.update_idletasks()
+        width = stats_window.winfo_width()
+        height = stats_window.winfo_height()
+        x = (stats_window.winfo_screenwidth() // 2) - (width // 2)
+        y = (stats_window.winfo_screenheight() // 2) - (height // 2)
+        stats_window.geometry(f'{width}x{height}+{x}+{y}')
 
     def setup_styles(self):
         """Настройка стилей"""
@@ -926,11 +1499,47 @@ class ScannerGUI:
         # Вкладка статистики
         stats_tab = ttk.Frame(notebook)
         notebook.add(stats_tab, text="📈 Статистика")
+        stats_tab.columnconfigure(0, weight=1)
+        stats_tab.rowconfigure(0, weight=1)
 
         # Создаем содержимое вкладок
         self.create_scan_tab(scan_tab)
         self.create_results_tab(results_tab)
-        self.create_stats_tab(stats_tab)
+
+        # НЕ вызываем create_stats_tab здесь, будем создавать контент динамически
+        # Вместо этого создаем пустой контейнер
+        stats_container = ttk.Frame(stats_tab)
+        stats_container.pack(fill=tk.BOTH, expand=True)
+
+        # Сохраняем ссылку на контейнер статистики
+        self.stats_container = stats_container
+
+        # Создаем начальное содержимое
+        self.create_initial_stats_content(stats_container)
+
+        return notebook
+
+    def create_initial_stats_content(self, parent):
+        """Создание начального содержимого вкладки статистики"""
+        # Очищаем контейнер
+        for widget in parent.winfo_children():
+            widget.destroy()
+
+        # Приветственное сообщение
+        welcome_label = tk.Label(
+            parent,
+            text="📊 СИСТЕМА СТАТИСТИКИ\n\n"
+                 "Для просмотра статистики:\n"
+                 "1. Выберите проект из списка слева\n"
+                 "2. Или создайте новый проект\n"
+                 "3. Выполните сканирование хостов\n\n"
+                 "Статистика будет отображаться автоматически",
+            font=('Arial', 12),
+            fg=self.colors['text'],
+            bg=self.colors['bg'],
+            justify=tk.CENTER
+        )
+        welcome_label.pack(pady=100)
 
     def create_scan_tab(self, parent):
         """Создание вкладки сканирования"""
@@ -1035,6 +1644,34 @@ class ScannerGUI:
             insertbackground=self.colors['text']
         )
         self.log_text.grid(row=0, column=0, sticky=(tk.W, tk.E, tk.N, tk.S))
+
+        button_frame = ttk.Frame(params_frame)
+        button_frame.grid(row=7, column=0, columnspan=2, sticky=(tk.W, tk.E), pady=(10, 0))
+
+        self.scan_button = ttk.Button(
+            button_frame,
+            text="▶ Начать сканирование",
+            command=self.start_scan,
+            style='Accent.TButton'
+        )
+        self.scan_button.pack(side=tk.LEFT, padx=(0, 10))
+
+        self.stop_button = ttk.Button(
+            button_frame,
+            text="⏹ Остановить",
+            command=self.stop_scan,
+            state=tk.DISABLED
+        )
+        self.stop_button.pack(side=tk.LEFT, padx=(0, 10))
+
+        # Кнопка сохранения результатов
+        self.save_button = ttk.Button(
+            button_frame,
+            text="💾 Сохранить",
+            command=self.save_results_manual,
+            state=tk.DISABLED  # Изначально выключена
+        )
+        self.save_button.pack(side=tk.LEFT)
 
     def create_results_tab(self, parent):
         """Создание вкладки результатов"""
@@ -1237,6 +1874,10 @@ class ScannerGUI:
         if project:
             self.load_project(project.id)
 
+            # Обновляем вкладку статистики
+            if hasattr(self, 'stats_container'):
+                self.update_stats_display()
+
     def load_project(self, project_id):
         """Загрузка проекта"""
         project = self.project_manager.get_project(project_id)
@@ -1256,6 +1897,9 @@ class ScannerGUI:
         timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
         self.scan_name_var.set(f"scan_{timestamp}")
 
+        # Обновляем вкладку статистики
+        self.update_stats_display()
+
     def load_last_project(self):
         """Загрузка последнего активного проекта"""
         try:
@@ -1273,6 +1917,246 @@ class ScannerGUI:
         if dialog.result and dialog.result != "deleted":
             self.load_project(dialog.result.id)
             self.load_projects_list()
+
+    def update_stats_display(self):
+        """Отображение статистики проекта"""
+        if not hasattr(self, 'stats_container'):
+            return
+
+        # Очищаем контейнер
+        for widget in self.stats_container.winfo_children():
+            widget.destroy()
+
+        if not self.current_project:
+            # Показываем сообщение о выборе проекта
+            self._show_no_project_message()
+            return
+
+        try:
+            # Создаем прокручиваемую область
+            main_frame = ttk.Frame(self.stats_container)
+            main_frame.pack(fill=tk.BOTH, expand=True)
+
+            canvas = tk.Canvas(main_frame, bg=self.colors['bg'], highlightthickness=0)
+            scrollbar = ttk.Scrollbar(main_frame, orient="vertical", command=canvas.yview)
+            scrollable_frame = ttk.Frame(canvas)
+
+            scrollable_frame.bind(
+                "<Configure>",
+                lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
+            )
+
+            canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
+            canvas.configure(yscrollcommand=scrollbar.set)
+
+            canvas.pack(side="left", fill="both", expand=True)
+            scrollbar.pack(side="right", fill="y")
+
+            # Заголовок
+            header_label = tk.Label(
+                scrollable_frame,
+                text=f"📊 СТАТИСТИКА ПРОЕКТА: {self.current_project.name}",
+                font=('Arial', 18, 'bold'),
+                fg=self.colors['accent'],
+                bg=self.colors['bg']
+            )
+            header_label.pack(pady=(10, 20))
+
+            # Основная статистика
+            self._display_basic_stats(scrollable_frame)
+
+            # Последнее сканирование (если есть)
+            if self.current_scan:
+                self._display_last_scan_info(scrollable_frame)
+
+            # Рекомендации
+            self._display_recommendations(scrollable_frame)
+
+        except Exception as e:
+            print(f"[ERROR] Error displaying statistics: {e}")
+            self._show_error_message(str(e))
+
+    def _display_basic_stats(self, parent):
+        """Отображение базовой статистики"""
+        stats_frame = ttk.LabelFrame(parent, text="📋 ОСНОВНЫЕ ПОКАЗАТЕЛИ", padding="15")
+        stats_frame.pack(fill=tk.X, padx=10, pady=5)
+
+        stats_grid = ttk.Frame(stats_frame)
+        stats_grid.pack(fill=tk.X, padx=10, pady=10)
+
+        # Собираем данные
+        project = self.current_project
+
+        basic_stats = [
+            ("ID проекта:", str(project.id)),
+            ("Всего сканирований:", str(project.scan_count)),
+            ("Обнаружено хостов:", str(getattr(project, 'host_count', 0))),
+            ("Всего уязвимостей:", str(getattr(project, 'vulnerability_count', 0))),
+            ("Критических:", str(getattr(project, 'critical_count', 0))),
+            ("Высоких:", str(getattr(project, 'high_count', 0))),
+            ("Средних:", str(getattr(project, 'medium_count', 0))),
+            ("Низких:", str(getattr(project, 'low_count', 0))),
+            ("Статус проекта:", str(getattr(project, 'status', 'active'))),
+            ("Последнее сканирование:", str(getattr(project, 'last_scan', 'Никогда'))),
+            ("Создан:", str(getattr(project, 'created_at', 'Неизвестно'))),
+        ]
+
+        for i, (label, value) in enumerate(basic_stats):
+            row = i % 6
+            col = i // 6 * 2
+
+            # Метка
+            tk.Label(
+                stats_grid,
+                text=label,
+                font=('Arial', 10, 'bold'),
+                fg=self.colors['text'],
+                bg=self.colors['bg']
+            ).grid(row=row, column=col, sticky=tk.W, padx=(0, 10), pady=5)
+
+            # Значение
+            value_color = self.colors['fg']
+            if 'Критических' in label and int(value) > 0:
+                value_color = self.colors['danger']
+            elif 'Высоких' in label and int(value) > 0:
+                value_color = self.colors['warning']
+
+            tk.Label(
+                stats_grid,
+                text=value,
+                font=('Arial', 10),
+                fg=value_color,
+                bg=self.colors['bg']
+            ).grid(row=row, column=col + 1, sticky=tk.W, pady=5)
+
+    def _display_last_scan_info(self, parent):
+        """Отображение информации о последнем сканировании"""
+        if not self.current_scan:
+            return
+
+        scan_frame = ttk.LabelFrame(parent, text="📡 ПОСЛЕДНЕЕ СКАНИРОВАНИЕ", padding="15")
+        scan_frame.pack(fill=tk.X, padx=10, pady=10)
+
+        scan_info = [
+            ("Цель:", self.current_scan.get('target', 'Неизвестно')),
+            ("Время начала:", self.current_scan.get('start_time', 'Неизвестно')),
+            ("Длительность:", f"{self.current_scan.get('duration', 0):.1f} сек"),
+            ("Обнаружено хостов:", str(len(self.current_scan.get('hosts', [])))),
+            ("Активных хостов:", str(len([h for h in self.current_scan.get('hosts', []) if h.get('alive', False)]))),
+            ("Открытых портов:", str(sum(len(h.get('open_ports', [])) for h in self.current_scan.get('hosts', [])))),
+            ("Найдено уязвимостей:",
+             str(sum(len(h.get('vulnerabilities', [])) for h in self.current_scan.get('hosts', [])))),
+        ]
+
+        for label, value in scan_info:
+            info_label = tk.Label(
+                scan_frame,
+                text=f"{label} {value}",
+                font=('Arial', 10),
+                fg=self.colors['text'],
+                bg=self.colors['bg'],
+                justify=tk.LEFT
+            )
+            info_label.pack(anchor=tk.W, pady=2)
+
+    def _display_recommendations(self, parent):
+        """Отображение рекомендаций"""
+        rec_frame = ttk.LabelFrame(parent, text="💡 РЕКОМЕНДАЦИИ", padding="15")
+        rec_frame.pack(fill=tk.X, padx=10, pady=10)
+
+        project = self.current_project
+        recommendations = []
+
+        critical_count = getattr(project, 'critical_count', 0)
+        high_count = getattr(project, 'high_count', 0)
+        total_vulns = getattr(project, 'vulnerability_count', 0)
+
+        if critical_count > 0:
+            recommendations.append(f"🔴 СРОЧНО исправьте {critical_count} критических уязвимостей!")
+
+        if high_count > 0:
+            recommendations.append(f"🟠 Приоритетно исправьте {high_count} высокоуровневых уязвимостей")
+
+        if total_vulns > 0:
+            recommendations.append("🛡️ Регулярно обновляйте ПО и патчи безопасности")
+            recommendations.append("🔒 Настройте межсетевые экраны и ограничьте доступ")
+            recommendations.append("📊 Продолжайте регулярное сканирование сети")
+        else:
+            recommendations.append("✅ Отличная работа! Уязвимостей не обнаружено")
+            recommendations.append("🛡️ Продолжайте регулярные проверки безопасности")
+
+        recommendations.append("📚 Обучите персонал основам кибербезопасности")
+
+        for i, rec in enumerate(recommendations, 1):
+            color = self.colors['fg']
+            if '🔴' in rec:
+                color = self.colors['danger']
+            elif '🟠' in rec:
+                color = self.colors['warning']
+            elif '✅' in rec:
+                color = '#44cc44'
+
+            rec_label = tk.Label(
+                rec_frame,
+                text=f"{i}. {rec}",
+                font=('Arial', 10),
+                fg=color,
+                bg=self.colors['bg'],
+                justify=tk.LEFT
+            )
+            rec_label.pack(anchor=tk.W, pady=2)
+
+    def _show_no_project_message(self):
+        """Показать сообщение об отсутствии проекта"""
+        message = tk.Label(
+            self.stats_container,
+            text="📁 Выберите проект для просмотра статистики\n\n"
+                 "1. Выберите существующий проект из списка слева\n"
+                 "2. Или создайте новый проект\n"
+                 "3. Выполните сканирование хостов\n\n"
+                 "Статистика будет отображаться здесь автоматически",
+            font=('Arial', 12),
+            fg=self.colors['text'],
+            bg=self.colors['bg'],
+            justify=tk.CENTER
+        )
+        message.pack(pady=100)
+
+    def _show_error_message(self, error_text):
+        """Показать сообщение об ошибке"""
+        error_label = tk.Label(
+            self.stats_container,
+            text=f"❌ Ошибка загрузки статистики:\n{error_text[:100]}",
+            font=('Arial', 12),
+            fg=self.colors['danger'],
+            bg=self.colors['bg'],
+            justify=tk.CENTER
+        )
+        error_label.pack(pady=100)
+
+    def display_project_stats_in_container(self, container, stats):
+        """Отображение статистики в указанном контейнере"""
+        # Создаем прокручиваемую область
+        main_frame = ttk.Frame(container)
+        main_frame.pack(fill=tk.BOTH, expand=True)
+
+        canvas = tk.Canvas(main_frame, bg=self.colors['bg'], highlightthickness=0)
+        scrollbar = ttk.Scrollbar(main_frame, orient="vertical", command=canvas.yview)
+        scrollable_frame = ttk.Frame(canvas)
+
+        scrollable_frame.bind(
+            "<Configure>",
+            lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
+        )
+
+        canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
+        canvas.configure(yscrollcommand=scrollbar.set)
+
+        canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+
+        # Отображаем статистику
+        self.display_project_stats(scrollable_frame, stats)
 
     def edit_current_project(self):
         """Редактирование текущего проекта"""
@@ -1300,8 +2184,25 @@ class ScannerGUI:
             messagebox.showwarning("Внимание", "Сначала выберите проект")
             return
 
-        dialog = ScanHistoryDialog(self.root, self.project_manager, self.current_project.id)
-        self.root.wait_window(dialog)
+        try:
+            print(f"[DEBUG] Opening history for project: {self.current_project.id}")
+            print(f"[DEBUG] Parent type: {type(self)}")
+            print(f"[DEBUG] Root type: {type(self.root)}")
+
+            # Используем self.root как родителя, а не self.dialog
+            dialog = ScanHistoryDialog(self.root, self.project_manager, self.current_project.id)
+
+            # Устанавливаем родителя как self (ScannerGUI)
+            dialog.parent = self
+
+            # Ждем закрытия диалога
+            self.root.wait_window(dialog.dialog)
+
+        except Exception as e:
+            print(f"[ERROR] Error opening history: {e}")
+            import traceback
+            print(f"[ERROR] Traceback: {traceback.format_exc()}")
+            messagebox.showerror("Ошибка", f"Не удалось открыть историю сканирований:\n{str(e)}")
 
     def search_projects(self):
         """Поиск проектов"""
@@ -1416,34 +2317,58 @@ class ScannerGUI:
                 callback=self.log_message
             )
 
-            # Сохраняем результат в проекте
-            if self.current_scan and self.current_project:
-                try:
-                    scan_result = self.project_manager.add_scan_result(
-                        self.current_project.id,
-                        self.current_scan,
-                        scan_name
-                    )
+            # Сохраняем результат
+            if self.current_scan:
+                # Добавляем целевую информацию в результаты сканирования
+                self.current_scan['target'] = target
+                self.current_scan['start_time'] = datetime.datetime.now().isoformat()
 
-                    self.log_message(f"\n✅ Результат сохранен в проекте '{self.current_project.name}'\n")
-                    self.log_message(f"   ID сканирования: {scan_result.id}\n")
+                # Автоматически сохраняем результаты
+                save_success = self.save_scan(scan_name)
 
-                except Exception as e:
-                    self.log_message(f"\n⚠️  Ошибка при сохранении результатов: {str(e)}\n")
+                if save_success:
+                    self.log_message(f"\n✅ Результаты успешно сохранены\n")
+                else:
+                    self.log_message(f"\n⚠️  Результаты не были сохранены\n")
 
             # Обрабатываем результаты
             self.root.after(0, self.process_results)
 
         except Exception as e:
             self.log_message(f"\n❌ Ошибка при сканировании: {str(e)}\n")
+            import traceback
+            self.log_message(f"Подробности: {traceback.format_exc()}\n")
 
         finally:
             self.root.after(0, self.scan_complete)
 
-    def process_results(self):
-        """Обработка результатов сканирования"""
+    def save_results_manual(self):
+        """Ручное сохранение результатов"""
         if not self.current_scan:
+            messagebox.showinfo("Информация", "Нет результатов для сохранения")
             return
+
+        # Запрашиваем имя сканирования
+        scan_name = simpledialog.askstring(
+            "Сохранение результатов",
+            "Введите название для этого сканирования:",
+            initialvalue=f"scan_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}",
+            parent=self.root
+        )
+
+        if scan_name:
+            success = self.save_scan(scan_name)
+            if success:
+                messagebox.showinfo("Успех", "Результаты успешно сохранены")
+
+    def process_results(self):
+        """Обработка и отображение результатов сканирования"""
+        if not self.current_scan:
+            print(f"[DEBUG] No current scan to process")
+            return
+
+        print(f"[DEBUG] Processing scan results")
+        print(f"[DEBUG] Scan summary: {self.current_scan.get('summary', {})}")
 
         # Очищаем таблицы
         for item in self.hosts_tree.get_children():
@@ -1451,63 +2376,91 @@ class ScannerGUI:
         for item in self.vulns_tree.get_children():
             self.vulns_tree.delete(item)
 
-        for host in self.current_scan['hosts']:
-            if host['alive']:
-                status = "✅ Активен"
-                response_time = f"{host['response_time']:.1f} мс" if host['response_time'] else "N/A"
-                ports = len(host['open_ports'])
-                vulns = len(host['vulnerabilities'])
+        # Обрабатываем хосты
+        hosts = self.current_scan.get('hosts', [])
+        print(f"[DEBUG] Processing {len(hosts)} hosts")
 
-                # Получаем информацию об ОС (исправленная версия)
-                os_info = host.get('os_info', {})
-                if isinstance(os_info, dict):
-                    os_type = os_info.get('os_type', 'Не определено')
-                    if os_type == 'Неизвестно':
-                        # Пробуем другие способы определения
-                        os_type = os_info.get('detected_by', 'Не определено')
-                else:
-                    os_type = str(os_info)[:50]  # Если это не словарь
+        total_vulnerabilities = 0
 
-                self.hosts_tree.insert(
-                    '', 'end',
-                    values=(
-                        host['ip'],
-                        os_type,
-                        status,
-                        response_time,
-                        ports,
-                        vulns
-                    )
-                )
+        for host in hosts:
+            try:
+                if host.get('alive', False):
+                    ip = host.get('ip', 'Unknown')
 
-                for vuln in host['vulnerabilities']:
-                    severity = vuln.get('severity', 'СРЕДНИЙ')
-                    tags = ()
-                    if severity == 'КРИТИЧЕСКИЙ':
-                        tags = ('critical',)
-                    elif severity == 'ВЫСОКИЙ':
-                        tags = ('high',)
-                    elif severity == 'СРЕДНИЙ':
-                        tags = ('medium',)
+                    # Информация об ОС
+                    os_info = host.get('os_info', {})
+                    if isinstance(os_info, dict):
+                        os_type = os_info.get('os_type', 'Не определено')
+                        if os_type == 'Неизвестно':
+                            os_type = os_info.get('detected_by', 'Не определено')
                     else:
-                        tags = ('low',)
+                        os_type = str(os_info)[:50]
 
-                    port = vuln.get('port', '?')
-                    service = vuln.get('service', 'Unknown')
+                    # Статус
+                    status = "✅ Активен"
+                    response_time = f"{host.get('response_time', 0):.1f} мс" if host.get('response_time') else "N/A"
 
-                    self.vulns_tree.insert(
+                    # Порты
+                    open_ports = host.get('open_ports', [])
+                    ports_count = len(open_ports)
+
+                    # Уязвимости
+                    vulnerabilities = host.get('vulnerabilities', [])
+                    vuln_count = len(vulnerabilities)
+                    total_vulnerabilities += vuln_count
+
+                    # Добавляем хост в таблицу
+                    self.hosts_tree.insert(
                         '', 'end',
                         values=(
-                            vuln.get('cve_id', 'Без CVE'),
-                            severity,
-                            f"{host['ip']}:{port}",
-                            os_type,
-                            service,
-                            vuln.get('description', '')[:50] + "..." if len(
-                                vuln.get('description', '')) > 50 else vuln.get('description', '')
-                        ),
-                        tags=tags
+                            ip,
+                            os_type[:30],  # Обрезаем длинные названия ОС
+                            status,
+                            response_time,
+                            ports_count,
+                            vuln_count
+                        )
                     )
+
+                    # Добавляем уязвимости
+                    for vuln in vulnerabilities:
+                        severity = vuln.get('severity', 'СРЕДНИЙ')
+
+                        # Определяем теги для раскраски
+                        tags = ()
+                        if 'КРИТИЧЕСКИЙ' in severity:
+                            tags = ('critical',)
+                        elif 'ВЫСОКИЙ' in severity:
+                            tags = ('high',)
+                        elif 'СРЕДНИЙ' in severity:
+                            tags = ('medium',)
+                        else:
+                            tags = ('low',)
+
+                        port = vuln.get('port', '?')
+                        service = vuln.get('service', 'Unknown')
+                        description = vuln.get('description', '')
+
+                        # Обрезаем длинные описания
+                        if len(description) > 80:
+                            description = description[:77] + "..."
+
+                        self.vulns_tree.insert(
+                            '', 'end',
+                            values=(
+                                vuln.get('cve_id', 'Без CVE'),
+                                severity,
+                                f"{ip}:{port}",
+                                os_type[:20],
+                                service[:20],
+                                description
+                            ),
+                            tags=tags
+                        )
+
+            except Exception as e:
+                print(f"[ERROR] Error processing host: {e}")
+                continue
 
         # Настраиваем цвета для строк с уязвимостями
         self.vulns_tree.tag_configure('critical', background='#ffcccc')
@@ -1515,32 +2468,340 @@ class ScannerGUI:
         self.vulns_tree.tag_configure('medium', background='#e8f4fc')
         self.vulns_tree.tag_configure('low', background='#d4edda')
 
-        # Обновляем статистику
-        self.update_stats_tab()
+        print(f"[DEBUG] Processed {len(hosts)} hosts, found {total_vulnerabilities} vulnerabilities")
+
+        # Обновляем вкладку статистики
+        if hasattr(self, 'update_stats_display'):
+            self.update_stats_display()
 
     def update_stats_tab(self):
         """Обновление вкладки статистики"""
         if not self.current_scan:
             return
 
-        # Очищаем вкладку статистики
-        stats_tab = self.root.nametowidget(self.root.winfo_children()[0].winfo_children()[1])
-        notebook = stats_tab.master  # Получаем родительский notebook
+        # Ищем Notebook (вкладки) в основном окне
+        try:
+            # Получаем главный контейнер
+            main_container = self.root.winfo_children()[0]
 
-        # Находим вкладку статистики
-        stats_tab_index = None
-        for i in range(notebook.index("end")):
-            if notebook.tab(i, "text") == "📈 Статистика":
-                stats_tab_index = i
-                break
+            # Ищем Notebook среди дочерних элементов
+            notebook = None
+            for child in main_container.winfo_children():
+                if isinstance(child, ttk.Notebook):
+                    notebook = child
+                    break
 
-        if stats_tab_index is not None:
-            # Очищаем вкладку
-            for widget in stats_tab.winfo_children():
-                widget.destroy()
+            if notebook is None:
+                # Пробуем другой способ найти notebook
+                for widget in self.root.winfo_children():
+                    if isinstance(widget, ttk.Notebook):
+                        notebook = widget
+                        break
+                    # Ищем рекурсивно
+                    for child in widget.winfo_children():
+                        if isinstance(child, ttk.Notebook):
+                            notebook = child
+                            break
+                    if notebook:
+                        break
 
-            # Создаем новый контент
-            self.create_stats_content(stats_tab)
+            if notebook:
+                # Находим вкладку статистики
+                for i in range(notebook.index("end")):
+                    tab_text = notebook.tab(i, "text")
+                    if tab_text == "📈 Статистика":
+                        # Очищаем вкладку
+                        tab_frame = notebook.nametowidget(notebook.winfo_children()[i])
+                        for widget in tab_frame.winfo_children():
+                            widget.destroy()
+
+                        # Создаем новый контент
+                        self.create_stats_content(tab_frame)
+                        break
+
+        except Exception as e:
+            print(f"Ошибка обновления вкладки статистики: {e}")
+            # Можно просто игнорировать эту ошибку, так как статистика
+            # все равно доступна через отдельное окно
+            pass
+
+    def ensure_stats_tab_exists(self):
+        """Убедиться, что вкладка статистики существует и имеет правильное содержимое"""
+        try:
+            # Находим notebook
+            main_container = self.root.winfo_children()[0]
+            notebook = None
+
+            for widget in main_container.winfo_children():
+                if isinstance(widget, ttk.Notebook):
+                    notebook = widget
+                    break
+
+            if notebook:
+                # Находим вкладку статистики
+                stats_tab_index = -1
+                for i in range(notebook.index("end")):
+                    if notebook.tab(i, "text") == "📈 Статистика":
+                        stats_tab_index = i
+                        break
+
+                if stats_tab_index >= 0:
+                    # Получаем фрейм вкладки
+                    tab_frame = notebook.nametowidget(notebook.winfo_children()[stats_tab_index])
+
+                    # Очищаем содержимое
+                    for widget in tab_frame.winfo_children():
+                        widget.destroy()
+
+                    # Создаем новое содержимое
+                    self.create_stats_tab_content(tab_frame)
+
+        except Exception as e:
+            print(f"Ошибка создания вкладки статистики: {e}")
+
+    def create_stats_tab_content(self, parent):
+        """Создание содержимого вкладки статистики"""
+        # Очищаем родительский контейнер
+        for widget in parent.winfo_children():
+            widget.destroy()
+
+        # Основной фрейм с прокруткой
+        main_frame = ttk.Frame(parent)
+        main_frame.pack(fill=tk.BOTH, expand=True)
+
+        # Canvas для прокрутки
+        canvas = tk.Canvas(main_frame, bg=self.colors['bg'], highlightthickness=0)
+        scrollbar = ttk.Scrollbar(main_frame, orient="vertical", command=canvas.yview)
+        scrollable_frame = ttk.Frame(canvas, style='TFrame')
+
+        scrollable_frame.bind(
+            "<Configure>",
+            lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
+        )
+
+        canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
+        canvas.configure(yscrollcommand=scrollbar.set)
+
+        canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+
+        # Проверяем, есть ли проект
+        if not self.current_project:
+            no_project_label = tk.Label(
+                scrollable_frame,
+                text="📁 Выберите проект для просмотра статистики\n\n"
+                     "1. Выберите существующий проект из списка\n"
+                     "2. Или создайте новый проект",
+                font=('Arial', 12),
+                fg=self.colors['text'],
+                bg=self.colors['bg'],
+                justify=tk.CENTER
+            )
+            no_project_label.pack(pady=100)
+            return
+
+        # Получаем статистику проекта
+        if hasattr(self, 'stats_manager'):
+            stats = self.stats_manager.get_project_statistics(self.current_project.id)
+
+            if not stats:
+                no_stats_label = tk.Label(
+                    scrollable_frame,
+                    text=f"📊 Для проекта '{self.current_project.name}' нет данных статистики\n\n"
+                         "Выполните сканирование, чтобы увидеть статистику",
+                    font=('Arial', 12),
+                    fg=self.colors['text'],
+                    bg=self.colors['bg'],
+                    justify=tk.CENTER
+                )
+                no_stats_label.pack(pady=100)
+                return
+
+            # Отображаем статистику
+            self.display_project_stats(scrollable_frame, stats)
+        else:
+            no_stats_manager_label = tk.Label(
+                scrollable_frame,
+                text="Статистика недоступна\n\nМодуль статистики не загружен",
+                font=('Arial', 12),
+                fg=self.colors['text'],
+                bg=self.colors['bg'],
+                justify=tk.CENTER
+            )
+            no_stats_manager_label.pack(pady=100)
+
+    def display_project_stats(self, parent, stats):
+        """Отображение статистики проекта"""
+        # Заголовок
+        header_label = tk.Label(
+            parent,
+            text=f"📊 СТАТИСТИКА ПРОЕКТА: {stats.project_name}",
+            font=('Arial', 18, 'bold'),
+            fg=self.colors['accent'],
+            bg=self.colors['bg']
+        )
+        header_label.pack(pady=(10, 20))
+
+        # Общая статистика
+        general_frame = ttk.LabelFrame(parent, text="📋 ОБЩАЯ СТАТИСТИКА", padding="15")
+        general_frame.pack(fill=tk.X, padx=10, pady=5)
+
+        general_grid = ttk.Frame(general_frame)
+        general_grid.pack(fill=tk.X, padx=10, pady=10)
+
+        # Данные для отображения
+        general_data = [
+            ("Всего сканирований:", f"{stats.total_scans}"),
+            ("Уникальных хостов:", f"{stats.total_hosts}"),
+            ("Всего уязвимостей:", f"{stats.total_vulnerabilities}"),
+            ("Последнее сканирование:", stats.last_scan_date),
+        ]
+
+        for i, (label, value) in enumerate(general_data):
+            row = i % 2
+            col = i // 2 * 2
+
+            # Метка
+            tk.Label(
+                general_grid,
+                text=label,
+                font=('Arial', 11, 'bold'),
+                fg=self.colors['text'],
+                bg=self.colors['bg']
+            ).grid(row=row, column=col, sticky=tk.W, padx=(0, 10), pady=5)
+
+            # Значение
+            tk.Label(
+                general_grid,
+                text=value,
+                font=('Arial', 11),
+                fg=self.colors['fg'],
+                bg=self.colors['bg']
+            ).grid(row=row, column=col + 1, sticky=tk.W, pady=5)
+
+        # Статистика уязвимостей
+        vuln_frame = ttk.LabelFrame(parent, text="⚠️ УЯЗВИМОСТИ ПО УРОВНЮ РИСКА", padding="15")
+        vuln_frame.pack(fill=tk.X, padx=10, pady=10)
+
+        # Сетка для уязвимостей
+        vuln_grid = ttk.Frame(vuln_frame)
+        vuln_grid.pack(fill=tk.X, padx=10, pady=10)
+
+        # Определяем цвета для разных уровней
+        severity_data = [
+            ("🔴 КРИТИЧЕСКИЕ:", stats.critical_count, '#ff4444'),
+            ("🟠 ВЫСОКИЕ:", stats.high_count, '#ff8800'),
+            ("🟡 СРЕДНИЕ:", stats.medium_count, '#ffcc00'),
+            ("🟢 НИЗКИЕ:", stats.low_count, '#44cc44'),
+        ]
+
+        for i, (label, count, color) in enumerate(severity_data):
+            # Метка
+            tk.Label(
+                vuln_grid,
+                text=label,
+                font=('Arial', 11, 'bold'),
+                fg=color,
+                bg=self.colors['bg']
+            ).grid(row=i, column=0, sticky=tk.W, padx=(0, 10), pady=5)
+
+            # Значение
+            tk.Label(
+                vuln_grid,
+                text=str(count),
+                font=('Arial', 12, 'bold'),
+                fg=color,
+                bg=self.colors['bg']
+            ).grid(row=i, column=1, sticky=tk.W, padx=(0, 20), pady=5)
+
+        # Частые порты
+        if stats.common_ports:
+            ports_frame = ttk.LabelFrame(parent, text="🔌 ЧАСТО ВСТРЕЧАЮЩИЕСЯ ПОРТЫ", padding="15")
+            ports_frame.pack(fill=tk.X, padx=10, pady=10)
+
+            ports_text = ", ".join([f"Port {port}" for port in stats.common_ports])
+            tk.Label(
+                ports_frame,
+                text=ports_text,
+                font=('Arial', 11),
+                fg=self.colors['fg'],
+                bg=self.colors['bg'],
+                wraplength=800
+            ).pack(anchor=tk.W, padx=10, pady=5)
+
+        # Обнаруженные ОС
+        if stats.common_os:
+            os_frame = ttk.LabelFrame(parent, text="💻 ОБНАРУЖЕННЫЕ ОПЕРАЦИОННЫЕ СИСТЕМЫ", padding="15")
+            os_frame.pack(fill=tk.X, padx=10, pady=10)
+
+            os_text = ", ".join(stats.common_os)
+            tk.Label(
+                os_frame,
+                text=os_text,
+                font=('Arial', 11),
+                fg=self.colors['fg'],
+                bg=self.colors['bg'],
+                wraplength=800
+            ).pack(anchor=tk.W, padx=10, pady=5)
+
+        # Самые уязвимые хосты
+        if stats.top_vulnerable_hosts:
+            hosts_frame = ttk.LabelFrame(parent, text="🎯 САМЫЕ УЯЗВИМЫЕ ХОСТЫ", padding="15")
+            hosts_frame.pack(fill=tk.X, padx=10, pady=10)
+
+            for i, host_info in enumerate(stats.top_vulnerable_hosts[:10], 1):
+                vuln_count = host_info['vulnerabilities']
+                if vuln_count > 10:
+                    color = '#ff4444'
+                elif vuln_count > 5:
+                    color = '#ff8800'
+                elif vuln_count > 0:
+                    color = '#ffcc00'
+                else:
+                    color = '#44cc44'
+
+                host_text = f"{i}. {host_info['host']} - {vuln_count} уязвимостей"
+                tk.Label(
+                    hosts_frame,
+                    text=host_text,
+                    font=('Arial', 10),
+                    fg=color,
+                    bg=self.colors['bg'],
+                    justify=tk.LEFT
+                ).pack(anchor=tk.W, padx=10, pady=2)
+
+        # Рекомендации
+        rec_frame = ttk.LabelFrame(parent, text="💡 РЕКОМЕНДАЦИИ ПО БЕЗОПАСНОСТИ", padding="15")
+        rec_frame.pack(fill=tk.X, padx=10, pady=10)
+
+        recommendations = []
+
+        if stats.critical_count > 0:
+            recommendations.append(f"🔴 СРОЧНО исправьте {stats.critical_count} критических уязвимостей!")
+
+        if stats.high_count > 0:
+            recommendations.append(f"🟠 Приоритетно исправьте {stats.high_count} высокоуровневых уязвимостей")
+
+        if stats.total_vulnerabilities > 0:
+            recommendations.append("🛡️ Регулярно обновляйте ПО и патчи безопасности")
+            recommendations.append("🔒 Настройте межсетевые экраны и ограничьте доступ")
+            recommendations.append("📊 Продолжайте регулярное сканирование сети")
+
+        if not recommendations:
+            recommendations.append("✅ Отличная работа! Уязвимостей не обнаружено")
+            recommendations.append("🛡️ Продолжайте регулярные проверки безопасности")
+
+        recommendations.append("📚 Обучите персонал основам кибербезопасности")
+
+        for i, rec in enumerate(recommendations, 1):
+            tk.Label(
+                rec_frame,
+                text=f"{i}. {rec}",
+                font=('Arial', 10),
+                fg=self.colors['fg'] if '✅' not in rec else '#44cc44',
+                bg=self.colors['bg'],
+                justify=tk.LEFT
+            ).pack(anchor=tk.W, padx=10, pady=2)
 
     def create_stats_content(self, parent):
         """Создание содержимого вкладки статистики"""
@@ -1688,15 +2949,32 @@ class ScannerGUI:
         self.scan_button.config(state=tk.NORMAL)
         self.stop_button.config(state=tk.DISABLED)
 
+        # Активируем кнопку сохранения если есть результаты
         if self.current_scan:
+            self.save_button.config(state=tk.NORMAL)
             duration = self.current_scan.get('duration', 0)
             self.update_status(f"Сканирование завершено за {duration:.1f} секунд")
 
-            # Автоматически переключаем на вкладку результатов
-            notebook = self.root.nametowidget(self.root.winfo_children()[0].winfo_children()[1])
-            notebook.select(1)  # Переключаемся на вкладку результатов
+            # Обновляем вкладку статистики
+            if hasattr(self, 'stats_container'):
+                self.root.after(100, self.update_stats_display)  # Обновляем с небольшой задержкой
         else:
+            self.save_button.config(state=tk.DISABLED)
             self.update_status("Сканирование отменено")
+
+    def clear_results(self):
+        """Очистка результатов"""
+        self.log_text.delete(1.0, tk.END)
+
+        for item in self.hosts_tree.get_children():
+            self.hosts_tree.delete(item)
+
+        for item in self.vulns_tree.get_children():
+            self.vulns_tree.delete(item)
+
+        self.current_scan = None
+        self.save_button.config(state=tk.DISABLED)  # Выключаем кнопку сохранения
+        self.update_status("Готов к сканированию")
 
     def stop_scan(self):
         """Остановка сканирования"""
@@ -1733,19 +3011,160 @@ class ScannerGUI:
         self.root.update_idletasks()
 
     def load_scan_from_history(self, scan_data):
-        """Загрузка сканирования из истории"""
-        self.current_scan = scan_data
-        self.clear_results()
-        self.process_results()
+        """Загрузка сканирования из истории с полными результатами"""
+        print(f"[DEBUG] load_scan_from_history called")
+        print(f"[DEBUG] Scan data type: {type(scan_data)}")
+        print(f"[DEBUG] Scan data keys: {scan_data.keys() if isinstance(scan_data, dict) else 'Not a dict'}")
 
-        # Показываем вкладку результатов
-        notebook = self.root.nametowidget(self.root.winfo_children()[0].winfo_children()[1])
-        notebook.select(1)  # Переключаемся на вкладку результатов
+        if not scan_data:
+            messagebox.showerror("Ошибка", "Нет данных для загрузки")
+            return
 
-        self.log_message(f"Загружено сканирование из истории\n")
-        self.log_message(f"Цель: {scan_data.get('target', 'Неизвестно')}\n")
-        self.log_message(f"Время: {scan_data.get('start_time', 'Неизвестно')}\n")
-        self.log_message(f"Длительность: {scan_data.get('duration', 0):.1f} секунд\n")
+        try:
+            # Проверяем и нормализуем структуру данных
+            normalized_data = self.normalize_scan_data(scan_data)
+
+            # Устанавливаем текущее сканирование
+            self.current_scan = normalized_data
+
+            # Обновляем интерфейс
+            self.clear_results()
+            self.process_results()
+
+            # Показываем вкладку результатов
+            notebook = self.find_notebook()
+            if notebook:
+                notebook.select(1)  # Переключаемся на вкладку результатов
+
+            # Обновляем лог
+            self.log_message(f"\n" + "=" * 50 + "\n")
+            self.log_message(f"✅ ЗАГРУЖЕНО СКАНИРОВАНИЕ ИЗ ИСТОРИИ\n")
+            self.log_message(f"Имя: {normalized_data.get('name', 'Неизвестно')}\n")
+            self.log_message(f"Цель: {normalized_data.get('target', 'Неизвестно')}\n")
+            self.log_message(
+                f"Время: {normalized_data.get('scan_time', normalized_data.get('start_time', 'Неизвестно'))}\n")
+            self.log_message(f"Длительность: {normalized_data.get('duration', 0):.1f} сек\n")
+
+            # Информация о результатах
+            if 'summary' in normalized_data:
+                summary = normalized_data['summary']
+                self.log_message(f"Результаты:\n")
+                self.log_message(f"  • Хостов: {summary.get('total_hosts', 0)}\n")
+                self.log_message(f"  • Активных: {summary.get('alive_hosts', 0)}\n")
+                self.log_message(f"  • Уязвимостей: {summary.get('vulnerabilities', 0)}\n")
+                self.log_message(f"  • Критических: {summary.get('critical_vulns', 0)}\n")
+
+            self.log_message(f"\n" + "=" * 50 + "\n")
+
+            # Обновляем поле имени сканирования
+            if 'name' in normalized_data:
+                self.scan_name_var.set(normalized_data['name'])
+
+            # Обновляем вкладку статистики
+            if hasattr(self, 'update_stats_display'):
+                self.update_stats_display()
+
+        except Exception as e:
+            print(f"[ERROR] Error in load_scan_from_history: {e}")
+            import traceback
+            traceback.print_exc()
+            messagebox.showerror("Ошибка", f"Ошибка загрузки сканирования:\n{str(e)}")
+
+    def normalize_scan_data(self, scan_data):
+        """Нормализация структуры данных сканирования"""
+        normalized = {}
+
+        # Копируем все данные
+        if isinstance(scan_data, dict):
+            normalized.update(scan_data)
+
+        # Гарантируем наличие обязательных полей
+        if 'hosts' not in normalized:
+            normalized['hosts'] = []
+
+        if 'summary' not in normalized:
+            normalized['summary'] = {
+                'total_hosts': len(normalized.get('hosts', [])),
+                'alive_hosts': len([h for h in normalized.get('hosts', []) if h.get('alive', False)]),
+                'open_ports': sum(len(h.get('open_ports', [])) for h in normalized.get('hosts', [])),
+                'vulnerabilities': sum(len(h.get('vulnerabilities', [])) for h in normalized.get('hosts', [])),
+                'critical_vulns': 0,
+                'high_vulns': 0,
+                'medium_vulns': 0,
+                'low_vulns': 0
+            }
+
+        # Подсчет уязвимостей по уровням
+        critical = 0
+        high = 0
+        medium = 0
+        low = 0
+
+        for host in normalized.get('hosts', []):
+            for vuln in host.get('vulnerabilities', []):
+                severity = vuln.get('severity', '').upper()
+                if 'КРИТИЧЕСКИЙ' in severity:
+                    critical += 1
+                elif 'ВЫСОКИЙ' in severity:
+                    high += 1
+                elif 'СРЕДНИЙ' in severity:
+                    medium += 1
+                elif 'НИЗКИЙ' in severity:
+                    low += 1
+
+        normalized['summary']['critical_vulns'] = critical
+        normalized['summary']['high_vulns'] = high
+        normalized['summary']['medium_vulns'] = medium
+        normalized['summary']['low_vulns'] = low
+
+        return normalized
+
+    def load_scan_from_file(self, file_path):
+        """Загрузка полных данных сканирования из файла"""
+        try:
+            print(f"[DEBUG] Loading scan from file: {file_path}")
+
+            if not os.path.exists(file_path):
+                print(f"[ERROR] File not found: {file_path}")
+                return None
+
+            with open(file_path, 'r', encoding='utf-8') as f:
+                import json
+                data = json.load(f)
+
+            print(f"[DEBUG] Successfully loaded scan data from file")
+            print(f"[DEBUG] Data keys: {data.keys()}")
+
+            # Проверяем структуру данных
+            if 'hosts' in data:
+                print(f"[DEBUG] Found {len(data['hosts'])} hosts in file")
+            else:
+                print(f"[DEBUG] No hosts found in file")
+
+            return data
+
+        except Exception as e:
+            print(f"[ERROR] Error loading scan from file {file_path}: {e}")
+            import traceback
+            print(f"[ERROR] Traceback: {traceback.format_exc()}")
+            return None
+
+    def find_notebook(self):
+        """Поиск notebook в интерфейсе"""
+        try:
+            # Ищем notebook рекурсивно
+            def find_in_widgets(widget):
+                if isinstance(widget, ttk.Notebook):
+                    return widget
+                for child in widget.winfo_children():
+                    result = find_in_widgets(child)
+                    if result:
+                        return result
+                return None
+
+            return find_in_widgets(self.root)
+        except:
+            return None
 
     def save_report(self, format_type):
         """Сохранение отчета"""
@@ -1829,6 +3248,143 @@ class ScannerGUI:
         """Запуск GUI"""
         self.root.mainloop()
 
+    def save_scan(self, scan_name: str) -> bool:
+        """Сохранение результатов сканирования в текущий проект"""
+        if not self.current_scan:
+            self.log_message("❌ Нет данных сканирования для сохранения\n")
+            return False
+
+        if not self.current_project:
+            # Спрашиваем, создать ли новый проект
+            response = messagebox.askyesno(
+                "Сохранить результаты",
+                "Текущий проект не выбран. Создать новый проект для сохранения результатов?"
+            )
+
+            if not response:
+                self.log_message("❌ Результаты не сохранены: проект не выбран\n")
+                return False
+
+            # Создаем новый проект
+            project_name = simpledialog.askstring(
+                "Новый проект",
+                "Введите название для нового проекта:",
+                parent=self.root
+            )
+
+            if not project_name or not project_name.strip():
+                self.log_message("❌ Результаты не сохранены: название проекта не указано\n")
+                return False
+
+            try:
+                # Пробуем создать через ProjectManager если он есть
+                if hasattr(self, 'project_manager'):
+                    project = self.project_manager.create_project(project_name.strip())
+                    self.current_project = project
+                    self.log_message(f"✅ Создан новый проект через ProjectManager: {project.name}\n")
+                else:
+                    # Создаем через StatsManager
+                    project_id = self.stats_manager.create_project(project_name.strip())
+
+                    if project_id == -1:
+                        self.log_message("❌ Ошибка создания проекта\n")
+                        return False
+
+                    # Получаем созданный проект
+                    project_data = self.stats_manager.get_project(project_id)
+                    if not project_data:
+                        self.log_message("❌ Не удалось загрузить созданный проект\n")
+                        return False
+
+                    # Создаем объект проекта
+                    self.current_project = type('Project', (), project_data)()
+                    self.log_message(f"✅ Создан новый проект: {project_data['name']}\n")
+
+                # Обновляем интерфейс
+                self.load_projects_list()
+                self.project_var.set(self.current_project.name)
+                self.project_status_var.set(
+                    f"Проект: {self.current_project.name} | Сканирований: {getattr(self.current_project, 'scan_count', 0)}"
+                )
+
+            except Exception as e:
+                self.log_message(f"❌ Ошибка при создании проекта: {str(e)}\n")
+                return False
+
+        # Проверяем имя сканирования
+        if not scan_name or not scan_name.strip():
+            timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+            target = self.current_scan.get('target', self.target_var.get().strip() or 'unknown')
+            scan_name = f"scan_{target}_{timestamp}"
+        else:
+            scan_name = scan_name.strip()
+
+        # Цель сканирования
+        target = self.current_scan.get('target', self.target_var.get().strip())
+        if not target:
+            target = "unknown"
+
+        try:
+            success = False
+
+            # Сохраняем через ProjectManager если он есть
+            if hasattr(self, 'project_manager'):
+                try:
+                    scan_result = self.project_manager.add_scan_result(
+                        self.current_project.id,
+                        self.current_scan,
+                        scan_name
+                    )
+                    success = True
+                    self.log_message(f"✅ Результаты сохранены через ProjectManager\n")
+                except Exception as e:
+                    self.log_message(f"⚠️  Ошибка сохранения через ProjectManager: {str(e)}\n")
+                    success = False
+
+            # Сохраняем в StatsManager для статистики
+            if hasattr(self, 'stats_manager'):
+                stats_success = self.stats_manager.save_scan(
+                    project_id=self.current_project.id,
+                    name=scan_name,
+                    target=target,
+                    scan_data=self.current_scan
+                )
+
+                if stats_success:
+                    success = True
+                    self.log_message(f"✅ Результаты сохранены в статистике\n")
+                else:
+                    self.log_message(f"⚠️  Ошибка сохранения в статистике\n")
+
+            if success:
+                # Обновляем счетчик сканирований
+                self.current_project.scan_count = getattr(self.current_project, 'scan_count', 0) + 1
+
+                # Обновляем статус
+                self.project_status_var.set(
+                    f"Проект: {self.current_project.name} | Сканирований: {self.current_project.scan_count}"
+                )
+
+                self.log_message(f"   Имя сканирования: {scan_name}\n")
+                self.log_message(f"   Цель: {target}\n")
+
+                # Обновляем список проектов
+                self.load_projects_list()
+
+                # Обновляем вкладку статистики
+                self.update_stats_tab()
+
+                return True
+            else:
+                self.log_message("❌ Не удалось сохранить результаты\n")
+                return False
+
+        except Exception as e:
+            self.log_message(f"❌ Ошибка при сохранении результатов: {str(e)}\n")
+            import traceback
+            self.log_message(f"Подробности: {traceback.format_exc()}\n")
+            return False
+
     def create_header(self, parent):
         """Создание заголовка и панели проектов"""
         header_frame = ttk.Frame(parent)
@@ -1895,6 +3451,20 @@ class ScannerGUI:
             command=self.open_samba_fixer
         ).pack(side=tk.LEFT, padx=(0, 5))
 
+        ttk.Button(
+            self.project_toolbar,
+            text="🔄 Обновить статистику",
+            command=self.update_stats_display,
+            style='Accent.TButton'
+        ).pack(side=tk.LEFT, padx=(0, 5))
+
+        ttk.Button(
+            self.project_toolbar,
+            text="📂 Загрузить сканирование",
+            command=self.load_scan_dialog,
+            style='Accent.TButton'
+        ).pack(side=tk.LEFT, padx=(0, 5))
+
     def open_samba_fixer(self):
         """Открытие окна исправления уязвимостей Samba"""
         try:
@@ -1908,6 +3478,96 @@ class ScannerGUI:
             )
         except Exception as e:
             messagebox.showerror("Ошибка", f"Не удалось открыть модуль исправления: {e}")
+
+    def load_scan_dialog(self):
+        """Диалог загрузки сканирования из файла"""
+        if not self.current_project:
+            messagebox.showwarning("Внимание", "Сначала выберите проект")
+            return
+
+        # Диалог выбора файла
+        file_path = filedialog.askopenfilename(
+            title="Выберите файл сканирования",
+            filetypes=[
+                ("JSON файлы", "*.json"),
+                ("Все файлы", "*.*")
+            ],
+            initialdir="projects"
+        )
+
+        if not file_path:
+            return
+
+        try:
+            # Загружаем данные из файла
+            with open(file_path, 'r', encoding='utf-8') as f:
+                import json
+                scan_data = json.load(f)
+
+            # Добавляем метаинформацию
+            scan_data['name'] = f"Загружено: {os.path.basename(file_path)}"
+            scan_data['file_path'] = file_path
+
+            # Загружаем в интерфейс
+            self.load_scan_from_history(scan_data)
+
+            # Сохраняем в историю проекта
+            if hasattr(self, 'project_manager') and self.current_project:
+                try:
+                    scan_name = f"loaded_{os.path.basename(file_path).replace('.json', '')}"
+                    self.project_manager.add_scan_result(
+                        self.current_project.id,
+                        scan_data,
+                        scan_name
+                    )
+                    self.log_message(f"✅ Сканирование добавлено в историю проекта\n")
+                except Exception as e:
+                    self.log_message(f"⚠️  Не удалось добавить в историю: {str(e)}\n")
+
+        except Exception as e:
+            messagebox.showerror("Ошибка", f"Не удалось загрузить файл:\n{str(e)}")
+
+    def scan_for_scan_files(self, project_id):
+        """Поиск файлов сканирования в папке проекта"""
+        project_folder = os.path.join("projects", str(project_id))
+        scan_files = []
+
+        if not os.path.exists(project_folder):
+            return scan_files
+
+        # Ищем JSON файлы
+        for root, dirs, files in os.walk(project_folder):
+            for file in files:
+                if file.endswith('.json'):
+                    full_path = os.path.join(root, file)
+                    scan_files.append(full_path)
+
+        return scan_files
+
+    def load_scan_from_file_path(self, file_path):
+        """Загрузка сканирования по пути к файлу"""
+        try:
+            print(f"[DEBUG] Loading scan from: {file_path}")
+
+            with open(file_path, 'r', encoding='utf-8') as f:
+                import json
+                data = json.load(f)
+
+            # Проверяем структуру
+            if not isinstance(data, dict):
+                print(f"[ERROR] Invalid scan data format in {file_path}")
+                return None
+
+            # Добавляем информацию о файле
+            data['file_path'] = file_path
+            data['name'] = data.get('name', os.path.basename(file_path).replace('.json', ''))
+
+            print(f"[DEBUG] Successfully loaded scan data")
+            return data
+
+        except Exception as e:
+            print(f"[ERROR] Error loading {file_path}: {e}")
+            return None
 
     def open_vulnerability_fixer(self):
         """Открытие окна исправления уязвимостей"""

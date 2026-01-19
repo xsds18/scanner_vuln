@@ -1,0 +1,42 @@
+{
+  "target": "127.0.0.1",
+  "start_time": "2026-01-19 00:31:35",
+  "hosts": [
+    {
+      "ip": "127.0.0.1",
+      "alive": true,
+      "response_time": 0,
+      "open_ports": [
+        445
+      ],
+      "services": {
+        "445": "SMB"
+      },
+      "vulnerabilities": [],
+      "os_info": {
+        "detected_by": "Не определено",
+        "os_type": "Неизвестно",
+        "os_version": "",
+        "vendor": "",
+        "accuracy": "Низкая",
+        "banners": []
+      }
+    }
+  ],
+  "summary": {
+    "total_hosts": 1,
+    "alive_hosts": 1,
+    "os_detected": {
+      "Неизвестно": 1
+    },
+    "open_ports": 1,
+    "vulnerabilities": 0,
+    "critical_vulns": 0,
+    "high_vulns": 0,
+    "medium_vulns": 0,
+    "low_vulns": 0
+  },
+  "duration": 25.14581,
+  "name": "Загружено: scan_20260119_003130_20260119_003200.json",
+  "file_path": "C:/Users/User/PycharmProjects/scanner_vuln/projects/2/scans/scan_20260119_003130_20260119_003200.json"
+}
