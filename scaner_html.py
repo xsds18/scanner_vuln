@@ -1,12 +1,23 @@
-#!/usr/bin/env python3
+ #!/usr/bin/env python3
 """
 Network Vulnerability Scanner with GUI and Project Management
 Полная версия с интеграцией всех модулей
 """
 
+
+import sys
+import os
+
+# Принудительно добавляем путь к site-packages виртуального окружения
+current_dir = os.path.dirname(os.path.abspath(__file__))
+venv_path = os.path.join(current_dir, '.venv', 'Lib', 'site-packages')
+
+if os.path.exists(venv_path):
+    sys.path.insert(0, venv_path)
+
+
 import json
 import threading
-import os
 import socket
 import ipaddress
 from typing import Dict, List, Any
@@ -18,7 +29,6 @@ from tkinter import font as tkfont
 import tkinter.ttk as ttk
 import datetime
 
-# Импортируем реальные модули
 from project_manager import ProjectManager, Project, ScanResult, ProjectStatus
 from protocol_scanners import (
     ProtocolScanner, SSHScanner, SMBScanner, HTTPScanner,
@@ -29,198 +39,275 @@ from report_generator import ReportGenerator
 
 
 class NetworkScanner:
-    """Сканер сети с поддержкой проверки уязвимостей"""
+     """Сканер сети с поддержкой проверки уязвимостей"""
 
-    def __init__(self, max_threads: int = 50):
-        self.max_threads = max_threads
-        self.scanning = False
-        self.current_scan = None
-        self.results_lock = threading.Lock()
+     def __init__(self, max_threads: int = 50):
+         self.max_threads = max_threads
+         self.scanning = False
+         self.current_scan = None
+         self.results_lock = threading.Lock()
 
-    def scan_target(self, target: str, callback=None) -> Dict[str, Any]:
-        """Сканирование цели"""
-        self.scanning = True
-        start_time = datetime.datetime.now()
+     def _parse_target(self, target: str) -> List[str]:
+         """Парсинг цели сканирования"""
+         target = target.strip()
 
-        results = {
-            'target': target,
-            'start_time': start_time.strftime('%Y-%m-%d %H:%M:%S'),
-            'hosts': [],
-            'summary': {
-                'total_hosts': 0,
-                'alive_hosts': 0,
-                'os_detected': {},
-                'open_ports': 0,
-                'vulnerabilities': 0,
-                'critical_vulns': 0,
-                'high_vulns': 0,
-                'medium_vulns': 0,
-                'low_vulns': 0
-            }
-        }
+         # Локальный хост
+         if target.lower() in ['localhost', 'local', '127.0.0.1', '::1']:
+             return ['127.0.0.1']
 
-        # Определяем список IP-адресов для сканирования
-        ip_list = self._parse_target(target)
+         # Одиночный IP
+         try:
+             ipaddress.ip_address(target)
+             return [target]
+         except:
+             pass
 
-        if callback:
-            callback(f"Начинаем сканирование {len(ip_list)} хостов...\n")
+         # Диапазон IP (192.168.1.1-100)
+         if '-' in target and target.count('.') == 3:
+             try:
+                 base_ip, range_part = target.split('-')
+                 base_parts = base_ip.split('.')
 
-        # Используем ServiceScanner для сканирования каждого хоста
-        scanner = ServiceScanner()
-        alive_count = 0
+                 if len(base_parts) == 4:
+                     base = '.'.join(base_parts[:3])
+                     start = int(base_parts[3])
+                     end = int(range_part)
 
-        for i, ip in enumerate(ip_list):
-            if not self.scanning:
-                if callback:
-                    callback("\nСканирование остановлено пользователем\n")
-                break
+                     ip_list = []
+                     for i in range(start, min(end, start + 50) + 1):  # Ограничиваем 50 IP
+                         ip_list.append(f"{base}.{i}")
+                     return ip_list
+             except:
+                 pass
 
-            if callback:
-                progress = (i + 1) / len(ip_list) * 100
-                callback(f"Сканируем {ip} ({i + 1}/{len(ip_list)})...\n")
+         # CIDR нотация (192.168.1.0/24)
+         if '/' in target:
+             try:
+                 network = ipaddress.ip_network(target, strict=False)
 
-            try:
-                host_result = scanner.scan_host(ip)
+                 # Ограничиваем количество IP для сканирования
+                 max_ips = 50
+                 ip_list = []
+                 for ip in network.hosts():
+                     ip_list.append(str(ip))
+                     if len(ip_list) >= max_ips:
+                         break
+                 return ip_list
+             except:
+                 pass
 
-                # Считаем хост активным, если есть открытые порты
-                if host_result['open_ports']:
-                    alive_count += 1
+         # Попытка разрешения DNS имени
+         try:
+             ip = socket.gethostbyname(target)
+             return [ip]
+         except:
+             pass
 
-                    # Преобразуем уязвимости в формат словаря
-                    vulns = []
-                    for vuln in host_result['vulnerabilities']:
-                        vuln_dict = {
-                            'cve_id': vuln.cve_id,
-                            'service': vuln.service,
-                            'description': vuln.description,
-                            'severity': vuln.severity.value,
-                            'port': vuln.port,
-                            'evidence': vuln.evidence,
-                            'remediation': vuln.remediation,
-                            'cvss_score': vuln.cvss_score,
-                            'exploit_available': vuln.exploit_available,
-                            'risk_details': vuln.risk_details,
-                            'os_info': vuln.os_info
-                        }
-                        vulns.append(vuln_dict)
+         # Если ничего не распознано, сканируем только этот адрес
+         return [target]
 
-                    # Определяем время ответа (упрощенно)
-                    response_time = 0
-                    try:
-                        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                        sock.settimeout(1)
-                        start = datetime.datetime.now()
-                        sock.connect((ip, 80 if 80 in host_result['open_ports'] else 22))
-                        response_time = (datetime.datetime.now() - start).total_seconds() * 1000
-                        sock.close()
-                    except:
-                        response_time = 0
+     def scan_target(self, target: str, callback=None) -> Dict[str, Any]:
+         """Сканирование цели"""
+         self.scanning = True
+         start_time = datetime.datetime.now()
 
-                    # Формируем информацию о хосте
-                    host_data = {
-                        'ip': ip,
-                        'alive': True,
-                        'response_time': response_time,
-                        'open_ports': host_result['open_ports'],
-                        'services': host_result['services'],
-                        'vulnerabilities': vulns,
-                        'os_info': host_result['os_info']
-                    }
+         results = {
+             'target': target,
+             'start_time': start_time.strftime('%Y-%m-%d %H:%M:%S'),
+             'hosts': [],
+             'summary': {
+                 'total_hosts': 0,
+                 'alive_hosts': 0,
+                 'os_detected': {},
+                 'open_ports': 0,
+                 'vulnerabilities': 0,
+                 'critical_vulns': 0,
+                 'high_vulns': 0,
+                 'medium_vulns': 0,
+                 'low_vulns': 0
+             }
+         }
 
-                    with self.results_lock:
-                        results['hosts'].append(host_data)
-                        self._update_summary(results['summary'], host_data)
+         # Определяем список IP-адресов для сканирования
+         ip_list = self._parse_target(target)
 
-            except Exception as e:
-                if callback:
-                    callback(f"Ошибка при сканировании {ip}: {str(e)[:100]}...\n")
+         if callback:
+             callback(f"Начинаем сканирование {len(ip_list)} хостов...\n")
 
-        # Итоговая статистика
-        duration = (datetime.datetime.now() - start_time).total_seconds()
-        results['duration'] = duration
-        results['summary']['total_hosts'] = len(ip_list)
-        results['summary']['alive_hosts'] = alive_count
+         # Используем ServiceScanner для сканирования каждого хоста
+         scanner = ServiceScanner()
+         alive_count = 0
 
-        self.current_scan = results
-        self.scanning = False
+         for i, ip in enumerate(ip_list):
+             if not self.scanning:
+                 if callback:
+                     callback("\nСканирование остановлено пользователем\n")
+                 break
 
-        if callback:
-            callback(f"\nСканирование завершено за {duration:.1f} секунд\n")
-            callback(f"Найдено активных хостов: {alive_count}/{len(ip_list)}\n")
+             if callback:
+                 progress = (i + 1) / len(ip_list) * 100
+                 callback(f"Сканируем {ip} ({i + 1}/{len(ip_list)})...\n")
 
-        return results
+             try:
+                 host_result = scanner.scan_host(ip)
 
-    def _parse_target(self, target: str) -> List[str]:
-        """Парсинг цели сканирования"""
-        target = target.strip()
-        ip_list = []
+                 # Считаем хост активным, если есть открытые порты
+                 if host_result['open_ports']:
+                     alive_count += 1
 
-        try:
-            # Локальный хост
-            if target.lower() in ['local', 'localhost', '127.0.0.1']:
-                return ['127.0.0.1']
+                     # Получаем информацию об ОС
+                     os_info = host_result.get('os_info', {})
+                     os_type = 'Не определено'
 
-            # Диапазон IP (например, 192.168.1.1-100)
-            if '-' in target and target.count('.') == 3:
-                base_ip, range_part = target.split('-')
-                base_parts = base_ip.split('.')
-                if len(base_parts) == 4:
-                    base = '.'.join(base_parts[:3])
-                    start = int(base_parts[3])
-                    end = int(range_part)
+                     if isinstance(os_info, dict):
+                         os_type = os_info.get('os_type', 'Не определено')
+                         if os_type == 'Неизвестно':
+                             # Пробуем определить по TTL
+                             os_type = self._detect_os_by_ttl(ip)
+                     else:
+                         os_type = str(os_info)[:50]
 
-                    for i in range(start, end + 1):
-                        ip_list.append(f"{base}.{i}")
-                    return ip_list
+                     # Преобразуем уязвимости в формат словаря
+                     vulns = []
+                     for vuln in host_result['vulnerabilities']:
+                         vuln_dict = {
+                             'cve_id': vuln.cve_id,
+                             'service': vuln.service,
+                             'description': vuln.description,
+                             'severity': vuln.severity.value,
+                             'port': vuln.port,
+                             'evidence': vuln.evidence,
+                             'remediation': vuln.remediation,
+                             'cvss_score': vuln.cvss_score,
+                             'exploit_available': vuln.exploit_available,
+                             'risk_details': vuln.risk_details,
+                             'os_info': os_type
+                         }
+                         vulns.append(vuln_dict)
 
-            # CIDR нотация (например, 192.168.1.0/24)
-            if '/' in target:
-                network = ipaddress.ip_network(target, strict=False)
-                for ip in network.hosts():
-                    ip_list.append(str(ip))
-                return ip_list[:256]  # Ограничиваем для безопасности
+                     # Определяем время ответа
+                     response_time = self._get_response_time(ip, host_result['open_ports'])
 
-            # Одиночный IP
-            ipaddress.ip_address(target)  # Проверка валидности
-            return [target]
+                     # Формируем информацию о хосте
+                     host_data = {
+                         'ip': ip,
+                         'alive': True,
+                         'response_time': response_time,
+                         'open_ports': host_result['open_ports'],
+                         'services': host_result['services'],
+                         'vulnerabilities': vulns,
+                         'os_info': {
+                             'os_type': os_type,
+                             'detected_by': 'ServiceScanner' if isinstance(os_info, dict) else 'Unknown',
+                             'details': os_info if isinstance(os_info, dict) else {}
+                         }
+                     }
 
-        except Exception:
-            # Если не удалось распарсить, считаем это именем хоста
-            try:
-                ip = socket.gethostbyname(target)
-                return [ip]
-            except:
-                return [target]
+                     with self.results_lock:
+                         results['hosts'].append(host_data)
+                         self._update_summary(results['summary'], host_data, os_type)
 
-    def _update_summary(self, summary: Dict, host_data: Dict):
-        """Обновление сводки"""
-        # Обновляем счетчики уязвимостей
-        for vuln in host_data['vulnerabilities']:
-            summary['vulnerabilities'] += 1
+             except Exception as e:
+                 if callback:
+                     callback(f"Ошибка при сканировании {ip}: {str(e)[:100]}...\n")
 
-            severity = vuln['severity']
-            if severity == 'КРИТИЧЕСКИЙ':
-                summary['critical_vulns'] += 1
-            elif severity == 'ВЫСОКИЙ':
-                summary['high_vulns'] += 1
-            elif severity == 'СРЕДНИЙ':
-                summary['medium_vulns'] += 1
-            elif severity == 'НИЗКИЙ':
-                summary['low_vulns'] += 1
+         # Итоговая статистика
+         duration = (datetime.datetime.now() - start_time).total_seconds()
+         results['duration'] = duration
+         results['summary']['total_hosts'] = len(ip_list)
+         results['summary']['alive_hosts'] = alive_count
 
-        # Обновляем информацию об ОС
-        os_type = host_data['os_info'].get('os_type', 'Неизвестно')
-        if os_type in summary['os_detected']:
-            summary['os_detected'][os_type] += 1
-        else:
-            summary['os_detected'][os_type] = 1
+         self.current_scan = results
+         self.scanning = False
 
-        # Считаем открытые порты
-        summary['open_ports'] += len(host_data['open_ports'])
+         if callback:
+             callback(f"\nСканирование завершено за {duration:.1f} секунд\n")
+             callback(f"Найдено активных хостов: {alive_count}/{len(ip_list)}\n")
 
-    def stop_scan(self):
-        """Остановка сканирования"""
-        self.scanning = False
+         return results
+
+     def _detect_os_by_ttl(self, ip: str) -> str:
+         """Определение ОС по TTL"""
+         import platform
+         import subprocess
+         try:
+             if platform.system().lower() == 'windows':
+                 cmd = ['ping', '-n', '1', '-w', '1000', ip]
+             else:
+                 cmd = ['ping', '-c', '1', '-W', '1', ip]
+
+             result = subprocess.run(cmd, capture_output=True, text=True, timeout=2)
+
+             if 'TTL=' in result.stdout or 'ttl=' in result.stdout:
+                 for line in result.stdout.split('\n'):
+                     if 'TTL=' in line or 'ttl=' in line:
+                         # Извлекаем TTL
+                         ttl_str = line.lower().split('ttl=')[1].split()[0]
+                         try:
+                             ttl = int(ttl_str)
+
+                             if ttl <= 64:
+                                 return "Linux/Unix"
+                             elif 65 <= ttl <= 128:
+                                 return "Windows"
+                             elif 129 <= ttl <= 255:
+                                 return "Cisco/IOS"
+                         except:
+                             pass
+
+             return "Не определено"
+
+         except:
+             return "Не определено"
+
+     def _get_response_time(self, ip: str, open_ports: List[int]) -> float:
+         """Получение времени ответа хоста"""
+         try:
+             import time
+             # Пробуем порт 80 или первый открытый порт
+             test_port = 80 if 80 in open_ports else (open_ports[0] if open_ports else 22)
+
+             start_time = time.time()
+             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+             sock.settimeout(1)
+             result = sock.connect_ex((ip, test_port))
+             end_time = time.time()
+             sock.close()
+
+             if result == 0:
+                 return (end_time - start_time) * 1000  # мс
+             return 0
+         except:
+             return 0
+
+     def _update_summary(self, summary: Dict, host_data: Dict, os_type: str):
+         """Обновление сводки"""
+         # Обновляем счетчики уязвимостей
+         for vuln in host_data['vulnerabilities']:
+             summary['vulnerabilities'] += 1
+
+             severity = vuln['severity']
+             if severity == 'КРИТИЧЕСКИЙ':
+                 summary['critical_vulns'] += 1
+             elif severity == 'ВЫСОКИЙ':
+                 summary['high_vulns'] += 1
+             elif severity == 'СРЕДНИЙ':
+                 summary['medium_vulns'] += 1
+             elif severity == 'НИЗКИЙ':
+                 summary['low_vulns'] += 1
+
+         # Обновляем информацию об ОС
+         if os_type in summary['os_detected']:
+             summary['os_detected'][os_type] += 1
+         else:
+             summary['os_detected'][os_type] = 1
+
+         # Считаем открытые порты
+         summary['open_ports'] += len(host_data['open_ports'])
+
+     def stop_scan(self):
+         """Остановка сканирования"""
+         self.scanning = False
 
 
 class ProjectDialog(tk.Toplevel):
@@ -1370,7 +1457,16 @@ class ScannerGUI:
                 response_time = f"{host['response_time']:.1f} мс" if host['response_time'] else "N/A"
                 ports = len(host['open_ports'])
                 vulns = len(host['vulnerabilities'])
-                os_type = host['os_info'].get('os_type', 'Не определено')
+
+                # Получаем информацию об ОС (исправленная версия)
+                os_info = host.get('os_info', {})
+                if isinstance(os_info, dict):
+                    os_type = os_info.get('os_type', 'Не определено')
+                    if os_type == 'Неизвестно':
+                        # Пробуем другие способы определения
+                        os_type = os_info.get('detected_by', 'Не определено')
+                else:
+                    os_type = str(os_info)[:50]  # Если это не словарь
 
                 self.hosts_tree.insert(
                     '', 'end',
@@ -1419,24 +1515,172 @@ class ScannerGUI:
         self.vulns_tree.tag_configure('medium', background='#e8f4fc')
         self.vulns_tree.tag_configure('low', background='#d4edda')
 
-        # Показываем статистику
-        summary = self.current_scan['summary']
-        self.log_message(f"\n📊 Сводка результатов:\n")
-        self.log_message(f"  Всего хостов: {summary['total_hosts']}\n")
-        self.log_message(f"  Живых хостов: {summary['alive_hosts']}\n")
+        # Обновляем статистику
+        self.update_stats_tab()
 
-        if summary['os_detected']:
-            self.log_message(f"  Обнаружено ОС:\n")
-            for os_type, count in summary['os_detected'].items():
-                self.log_message(f"    • {os_type}: {count} хостов\n")
+    def update_stats_tab(self):
+        """Обновление вкладки статистики"""
+        if not self.current_scan:
+            return
 
-        self.log_message(f"  Открытых портов: {summary['open_ports']}\n")
-        self.log_message(f"  Найдено уязвимостей: {summary['vulnerabilities']}\n")
-        self.log_message(f"  Критических уязвимостей: {summary['critical_vulns']}\n")
+        # Очищаем вкладку статистики
+        stats_tab = self.root.nametowidget(self.root.winfo_children()[0].winfo_children()[1])
+        notebook = stats_tab.master  # Получаем родительский notebook
 
-        if summary['critical_vulns'] > 0:
-            self.log_message(f"\n⚠️  ВНИМАНИЕ: Обнаружены критические уязвимости!\n")
-            self.log_message(f"   Рекомендуется немедленно принять меры по их устранению.\n")
+        # Находим вкладку статистики
+        stats_tab_index = None
+        for i in range(notebook.index("end")):
+            if notebook.tab(i, "text") == "📈 Статистика":
+                stats_tab_index = i
+                break
+
+        if stats_tab_index is not None:
+            # Очищаем вкладку
+            for widget in stats_tab.winfo_children():
+                widget.destroy()
+
+            # Создаем новый контент
+            self.create_stats_content(stats_tab)
+
+    def create_stats_content(self, parent):
+        """Создание содержимого вкладки статистики"""
+        if not self.current_scan:
+            return
+
+        summary = self.current_scan.get('summary', {})
+
+        # Основная статистика
+        stats_frame = ttk.Frame(parent, padding="20")
+        stats_frame.pack(fill=tk.BOTH, expand=True)
+
+        # Заголовок
+        tk.Label(
+            stats_frame,
+            text="📊 СТАТИСТИКА СКАНИРОВАНИЯ",
+            font=('Arial', 16, 'bold'),
+            fg=self.colors['accent'],
+            bg=self.colors['bg']
+        ).pack(pady=(0, 20))
+
+        # Сетка для статистики
+        grid_frame = ttk.Frame(stats_frame)
+        grid_frame.pack(fill=tk.X, pady=(0, 20))
+
+        stats_data = [
+            ("Всего хостов:", f"{summary.get('total_hosts', 0)}"),
+            ("Активных хостов:", f"{summary.get('alive_hosts', 0)}"),
+            ("Открытых портов:", f"{summary.get('open_ports', 0)}"),
+            ("Найдено уязвимостей:", f"{summary.get('vulnerabilities', 0)}"),
+            ("Критических:", f"{summary.get('critical_vulns', 0)}"),
+            ("Высоких:", f"{summary.get('high_vulns', 0)}"),
+            ("Средних:", f"{summary.get('medium_vulns', 0)}"),
+            ("Низких:", f"{summary.get('low_vulns', 0)}"),
+        ]
+
+        for i, (label, value) in enumerate(stats_data):
+            row = i % 4
+            col = i // 4 * 2
+
+            # Метка
+            tk.Label(
+                grid_frame,
+                text=label,
+                font=('Arial', 10, 'bold'),
+                fg=self.colors['text'],
+                bg=self.colors['bg']
+            ).grid(row=row, column=col, sticky=tk.W, padx=(0, 10), pady=5)
+
+            # Значение
+            value_color = self.colors['success']
+            if 'Критических' in label and int(value) > 0:
+                value_color = self.colors['danger']
+            elif 'Высоких' in label and int(value) > 0:
+                value_color = self.colors['warning']
+
+            tk.Label(
+                grid_frame,
+                text=value,
+                font=('Arial', 10, 'bold'),
+                fg=value_color,
+                bg=self.colors['bg']
+            ).grid(row=row, column=col + 1, sticky=tk.W, pady=5)
+
+        # Обнаруженные ОС
+        os_detected = summary.get('os_detected', {})
+        if os_detected:
+            os_frame = ttk.LabelFrame(stats_frame, text="Обнаруженные операционные системы", padding="15")
+            os_frame.pack(fill=tk.X, pady=(0, 20))
+
+            os_text = ""
+            for os_type, count in os_detected.items():
+                percentage = (count / summary.get('alive_hosts', 1)) * 100
+                os_text += f"  • {os_type}: {count} хостов ({percentage:.1f}%)\n"
+
+            tk.Label(
+                os_frame,
+                text=os_text,
+                font=('Arial', 10),
+                fg=self.colors['text'],
+                bg=self.colors['bg'],
+                justify=tk.LEFT
+            ).pack(anchor=tk.W)
+
+        # Распределение портов
+        port_distribution = self.calculate_port_distribution()
+        if port_distribution:
+            port_frame = ttk.LabelFrame(stats_frame, text="Наиболее частые порты", padding="15")
+            port_frame.pack(fill=tk.X, pady=(0, 20))
+
+            port_text = ""
+            for i, (port, count) in enumerate(port_distribution[:10], 1):
+                port_text += f"  {i:2}. Порт {port}: {count} хостов\n"
+
+            tk.Label(
+                port_frame,
+                text=port_text,
+                font=('Arial', 10),
+                fg=self.colors['text'],
+                bg=self.colors['bg'],
+                justify=tk.LEFT
+            ).pack(anchor=tk.W)
+
+        # Рекомендации
+        if summary.get('critical_vulns', 0) > 0:
+            rec_frame = ttk.LabelFrame(stats_frame, text="⚠️ РЕКОМЕНДАЦИИ ПО БЕЗОПАСНОСТИ", padding="15")
+            rec_frame.pack(fill=tk.X)
+
+            recommendations = [
+                f"1. СРОЧНО исправьте {summary.get('critical_vulns', 0)} критических уязвимостей",
+                "2. Ограничьте доступ к уязвимым службам",
+                "3. Обновите ПО на всех хостах",
+                "4. Настройте межсетевые экраны",
+                "5. Регулярно проводите сканирование"
+            ]
+
+            for rec in recommendations:
+                tk.Label(
+                    rec_frame,
+                    text=rec,
+                    font=('Arial', 10),
+                    fg=self.colors['danger'] if 'СРОЧНО' in rec else self.colors['warning'],
+                    bg=self.colors['bg'],
+                    justify=tk.LEFT
+                ).pack(anchor=tk.W, pady=2)
+
+    def calculate_port_distribution(self):
+        """Расчет распределения портов"""
+        if not self.current_scan:
+            return []
+
+        port_count = {}
+
+        for host in self.current_scan.get('hosts', []):
+            for port in host.get('open_ports', []):
+                port_count[port] = port_count.get(port, 0) + 1
+
+        # Сортируем по частоте
+        sorted_ports = sorted(port_count.items(), key=lambda x: x[1], reverse=True)
+        return sorted_ports
 
     def scan_complete(self):
         """Завершение сканирования"""
@@ -1447,6 +1691,10 @@ class ScannerGUI:
         if self.current_scan:
             duration = self.current_scan.get('duration', 0)
             self.update_status(f"Сканирование завершено за {duration:.1f} секунд")
+
+            # Автоматически переключаем на вкладку результатов
+            notebook = self.root.nametowidget(self.root.winfo_children()[0].winfo_children()[1])
+            notebook.select(1)  # Переключаемся на вкладку результатов
         else:
             self.update_status("Сканирование отменено")
 
@@ -1580,6 +1828,107 @@ class ScannerGUI:
     def run(self):
         """Запуск GUI"""
         self.root.mainloop()
+
+    def create_header(self, parent):
+        """Создание заголовка и панели проектов"""
+        header_frame = ttk.Frame(parent)
+        header_frame.grid(row=0, column=0, columnspan=2, sticky=(tk.W, tk.E), pady=(0, 10))
+
+        # Заголовок
+        title_label = tk.Label(
+            header_frame,
+            text="🔍 Network Vulnerability Scanner v3.0",
+            font=tkfont.Font(family="Segoe UI", size=24, weight="bold"),
+            fg=self.colors['accent'],
+            bg=self.colors['bg']
+        )
+        title_label.pack(side=tk.LEFT)
+
+        # Панель управления проектами - сохраняем как атрибут
+        self.project_toolbar = ttk.Frame(header_frame)
+        self.project_toolbar.pack(side=tk.RIGHT)
+
+        # Выбор проекта
+        ttk.Label(self.project_toolbar, text="Проект:").pack(side=tk.LEFT, padx=(0, 5))
+
+        self.project_var = tk.StringVar()
+        self.project_combo = ttk.Combobox(
+            self.project_toolbar,
+            textvariable=self.project_var,
+            values=self.get_project_names(),
+            state="readonly",
+            width=25
+        )
+        self.project_combo.pack(side=tk.LEFT, padx=(0, 10))
+        self.project_combo.bind('<<ComboboxSelected>>', self.on_project_selected)
+
+        # Кнопки управления проектами
+        ttk.Button(
+            self.project_toolbar,
+            text="📁 Новый проект",
+            command=self.create_new_project,
+            style='Accent.TButton'
+        ).pack(side=tk.LEFT, padx=(0, 5))
+
+        ttk.Button(
+            self.project_toolbar,
+            text="✏️ Редактировать",
+            command=self.edit_current_project
+        ).pack(side=tk.LEFT, padx=(0, 5))
+
+        ttk.Button(
+            self.project_toolbar,
+            text="📊 История",
+            command=self.show_project_history
+        ).pack(side=tk.LEFT, padx=(0, 5))
+
+        # Кнопка исправления уязвимостей
+        ttk.Button(
+            self.project_toolbar,
+            text="🔧 Исправить уязвимости",
+            command=self.open_vulnerability_fixer
+        ).pack(side=tk.LEFT)
+
+        ttk.Button(
+            self.project_toolbar,
+            text="🛡️ Исправить Samba",
+            command=self.open_samba_fixer
+        ).pack(side=tk.LEFT, padx=(0, 5))
+
+    def open_samba_fixer(self):
+        """Открытие окна исправления уязвимостей Samba"""
+        try:
+            from samba_fixer_gui import SambaFixerGUI
+            fixer_gui = SambaFixerGUI(self.root)
+        except ImportError as e:
+            messagebox.showerror(
+                "Ошибка",
+                f"Не удалось загрузить модуль исправления Samba:\n{str(e)}\n\n"
+                "Создайте файл samba_fixer_gui.py"
+            )
+        except Exception as e:
+            messagebox.showerror("Ошибка", f"Не удалось открыть модуль исправления: {e}")
+
+    def open_vulnerability_fixer(self):
+        """Открытие окна исправления уязвимостей"""
+        try:
+            # Используем новую версию
+            from vulnerability_fixer_real import RealVulnerabilityFixerGUI
+            fixer_gui = RealVulnerabilityFixerGUI(self.root)
+
+        except ImportError as e:
+            # Если новая версия не найдена, пробуем старую
+            try:
+                from vulnerability_fixer import VulnerabilityFixerGUI
+                fixer_gui = VulnerabilityFixerGUI(self.root)
+            except ImportError:
+                messagebox.showerror(
+                    "Ошибка",
+                    "Не найден модуль для исправления уязвимостей.\n\n"
+                    "Создайте файл vulnerability_fixer_real.py или vulnerability_fixer.py"
+                )
+        except Exception as e:
+            messagebox.showerror("Ошибка", f"Не удалось открыть модуль исправления: {e}")
 
 
 def main():
