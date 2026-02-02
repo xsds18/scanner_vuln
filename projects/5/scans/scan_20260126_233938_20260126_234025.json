@@ -1,0 +1,74 @@
+{
+  "target": "192.168.31.47",
+  "start_time": "2026-01-26T23:40:25.529992",
+  "hosts": [
+    {
+      "ip": "192.168.31.47",
+      "alive": true,
+      "response_time": 0.36334991455078125,
+      "open_ports": [
+        22,
+        445,
+        139,
+        3389
+      ],
+      "services": {
+        "22": "SSH",
+        "445": "SMB",
+        "139": "NetBIOS",
+        "3389": "RDP"
+      },
+      "vulnerabilities": [
+        {
+          "cve_id": "SSH-SECURE",
+          "service": "SSH",
+          "description": "Конфигурация SSH выглядит безопасной",
+          "severity": "НИЗКИЙ",
+          "port": 22,
+          "evidence": "Не обнаружено явных признаков слабых шифров",
+          "remediation": "Продолжайте использовать только aes-ctr и aes-gcm шифры",
+          "cvss_score": 1.0,
+          "exploit_available": false,
+          "risk_details": null,
+          "os_info": "Linux"
+        }
+      ],
+      "os_info": {
+        "os_type": "Linux",
+        "detected_by": "ServiceScanner",
+        "details": {
+          "detected_by": "Banner (port 22)",
+          "os_type": "Linux",
+          "os_version": "13.14",
+          "vendor": "Ubuntu",
+          "accuracy": "Высокая",
+          "banners": [
+            {
+              "port": 22,
+              "banner": "SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.14",
+              "service": "SSH"
+            }
+          ],
+          "ttl_info": {
+            "ttl_value": 64
+          },
+          "additional_info": ""
+        }
+      }
+    }
+  ],
+  "summary": {
+    "total_hosts": 1,
+    "alive_hosts": 1,
+    "os_detected": {
+      "Linux": 1
+    },
+    "open_ports": 4,
+    "vulnerabilities": 1,
+    "critical_vulns": 0,
+    "high_vulns": 0,
+    "medium_vulns": 0,
+    "low_vulns": 1
+  },
+  "duration": 43.116062
+}

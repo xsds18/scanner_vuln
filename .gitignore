@@ -1,1 +1,4 @@
 cve_database.db
+cve_database.db
+*.db
+*.xml
