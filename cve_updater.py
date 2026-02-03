@@ -28,7 +28,7 @@ class CVEAutoUpdater:
         self.setup_logging()
 
         # Расписание обновлений
-        self.schedule = schedule.Scheduler()
+        self.scheduler = schedule.Scheduler()
 
     def setup_logging(self):
         """Настройка логирования для демона"""
@@ -36,7 +36,7 @@ class CVEAutoUpdater:
             level=logging.INFO,
             format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
             handlers=[
-                logging.FileHandler(self.log_file),
+                logging.FileHandler(self.log_file, encoding='utf-8'),
                 logging.StreamHandler()
             ]
         )
@@ -71,17 +71,17 @@ class CVEAutoUpdater:
     def setup_schedule(self):
         """Настройка расписания обновлений"""
         # Ежедневное обновление в 2:00 ночи
-        self.schedule.every().day.at("02:00").do(self.update_task)
+        self.scheduler.every().day.at("02:00").do(self.update_task)
 
         # Еженедельная очистка в воскресенье в 3:00
-        self.schedule.every().sunday.at("03:00").do(self.cleanup_task)
+        self.scheduler.every().sunday.at("03:00").do(self.cleanup_task)
 
         # Тестовое обновление каждый час (для отладки)
-        # self.schedule.every().hour.do(self.update_task)
+        # self.scheduler.every().hour.do(self.update_task)
 
         self.logger.info("Scheduler setup complete")
         self.logger.info("Scheduled tasks:")
-        for job in self.schedule.jobs:
+        for job in self.scheduler.jobs:
             self.logger.info(f"  - {job}")
 
     def run(self):
@@ -96,7 +96,7 @@ class CVEAutoUpdater:
 
         try:
             while True:
-                self.schedule.run_pending()
+                self.scheduler.run_pending()
                 time.sleep(60)  # Проверка каждую минуту
         except KeyboardInterrupt:
             self.logger.info("Shutting down CVE Auto-Updater...")

@@ -1762,6 +1762,8 @@ class CVEDatabase:
         except Exception as e:
             logger.error(f"Ошибка очистки базы: {e}")
 
+
+
 class EnhancedVulnerabilityScanner:
     """Улучшенный сканер с использованием базы CVE"""
 

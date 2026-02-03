@@ -1,0 +1,212 @@
+
+        <!DOCTYPE html>
+        <html lang="ru">
+        <head>
+            <meta charset="UTF-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1.0">
+            <title>Отчет сканирования уязвимостей</title>
+            <style>
+                body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; margin: 0; padding: 20px; background: #f5f5f5; color: #333; }
+                .container { max-width: 1200px; margin: 0 auto; background: white; padding: 30px; border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
+                .header { text-align: center; border-bottom: 3px solid #007acc; padding-bottom: 20px; margin-bottom: 30px; }
+                .header h1 { color: #007acc; margin: 0; }
+                .summary { background: #e8f4fc; padding: 20px; border-radius: 5px; margin-bottom: 30px; }
+                .summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px; }
+                .summary-item { background: white; padding: 15px; border-radius: 5px; text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+                .summary-item.critical { background: #ffe6e6; border-left: 4px solid #dc3545; }
+                .summary-item.high { background: #fff3cd; border-left: 4px solid #fd7e14; }
+                .summary-item.medium { background: #fff3cd; border-left: 4px solid #ffc107; }
+                .summary-item.low { background: #d4edda; border-left: 4px solid #28a745; }
+                .section { margin-bottom: 30px; }
+                .section-title { color: #007acc; border-bottom: 2px solid #007acc; padding-bottom: 10px; margin-bottom: 20px; }
+                table { width: 100%; border-collapse: collapse; margin-bottom: 20px; }
+                th, td { padding: 12px; text-align: left; border-bottom: 1px solid #ddd; }
+                th { background-color: #007acc; color: white; }
+                tr:hover { background-color: #f5f5f5; }
+                .critical-row { background-color: #ffe6e6; }
+                .high-row { background-color: #fff3cd; }
+                .medium-row { background-color: #e8f4fc; }
+                .low-row { background-color: #d4edda; }
+                .severity { padding: 5px 10px; border-radius: 3px; font-weight: bold; }
+                .severity-critical { background: #dc3545; color: white; }
+                .severity-high { background: #fd7e14; color: white; }
+                .severity-medium { background: #ffc107; color: black; }
+                .severity-low { background: #28a745; color: white; }
+                .recommendation { background: #f8f9fa; padding: 15px; border-left: 4px solid #007acc; margin-bottom: 10px; border-radius: 3px; }
+                .timestamp { color: #666; font-size: 0.9em; margin-top: 30px; padding-top: 20px; border-top: 1px solid #ddd; }
+                .os-badge { display: inline-block; padding: 3px 8px; background: #6c757d; color: white; border-radius: 12px; font-size: 0.8em; margin-left: 5px; }
+                .windows-badge { background: #0078d4; }
+                .linux-badge { background: #1793d1; }
+                .unknown-badge { background: #6c757d; }
+            </style>
+        </head>
+        <body>
+            <div class="container">
+                <div class="header">
+                    <h1>📊 Отчет сканирования уязвимостей</h1>
+                    <p>Дата сканирования: 2026-01-20T02:43:44.885882</p>
+                    <p>Цель: 192.168.31.47</p>
+                </div>
+        
+                <div class="section">
+                    <h2 class="section-title">📈 Сводка результатов</h2>
+                    <div class="summary-grid">
+                        <div class="summary-item">
+                            <h3>Всего хостов</h3>
+                            <p style="font-size: 24px; font-weight: bold;">1</p>
+                        </div>
+                        <div class="summary-item">
+                            <h3>Активных хостов</h3>
+                            <p style="font-size: 24px; font-weight: bold;">1</p>
+                        </div>
+                        <div class="summary-item">
+                            <h3>Обнаружено ОС</h3>
+                            <p style="font-size: 24px; font-weight: bold;">1</p>
+                        </div>
+                        <div class="summary-item">
+                            <h3>Открытых портов</h3>
+                            <p style="font-size: 24px; font-weight: bold;">4</p>
+                        </div>
+                        <div class="summary-item critical">
+                            <h3>Критических уязвимостей</h3>
+                            <p style="font-size: 24px; font-weight: bold;">1</p>
+                        </div>
+                        <div class="summary-item high">
+                            <h3>Высоких уязвимостей</h3>
+                            <p style="font-size: 24px; font-weight: bold;">1</p>
+                        </div>
+                    </div>
+                </div>
+        
+                <div class="section">
+                    <h2 class="section-title">🖥️ Обнаруженные операционные системы</h2>
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Тип ОС</th>
+                                <th>Количество хостов</th>
+                                <th>Процент</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+            
+                            <tr>
+                                <td><span class="os-badge linux-badge">Linux</span></td>
+                                <td>1</td>
+                                <td>100.0%</td>
+                            </tr>
+                
+                        </tbody>
+                    </table>
+                </div>
+            
+                <div class="section">
+                    <h2 class="section-title">🔍 Обнаруженные хосты</h2>
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>IP адрес</th>
+                                <th>Статус</th>
+                                <th>ОС</th>
+                                <th>Портов</th>
+                                <th>Уязвимостей</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+        
+                            <tr>
+                                <td><strong>192.168.31.47</strong></td>
+                                <td>✅ Активен</td>
+                                <td>Linux</td>
+                                <td>4</td>
+                                <td>3</td>
+                            </tr>
+            
+                        </tbody>
+                    </table>
+                </div>
+        
+                <div class="section">
+                    <h2 class="section-title">⚠️ Обнаруженные уязвимости</h2>
+            
+                    <div class="recommendation critical-row">
+                        <h4>
+                            <span class="severity severity-критическ">КРИТИЧЕСКИЙ</span>
+                            CVE-2019-0708 - 192.168.31.47:3389
+                            <small>(ОС: Linux)</small>
+                        </h4>
+                        <p><strong>Описание:</strong> Критическая уязвимость BlueKeep (удаленное выполнение кода)</p>
+                        <p><strong>Риск:</strong> Позволяет выполнить код без аутентификации (wormable)</p>
+                        <p><strong>Рекомендации по исправлению:</strong><br>Установите обновление KB4494441 для Windows 7/2008 или отключите RDP</p>
+                <p><strong>⚠️ ДОСТУПНЫ ЭКСПЛОЙТЫ!</strong></p>
+                    </div>
+                
+                    <div class="recommendation high-row">
+                        <h4>
+                            <span class="severity severity-высок">ВЫСОКИЙ</span>
+                            RDP-SECURITY - 192.168.31.47:3389
+                            <small>(ОС: Linux)</small>
+                        </h4>
+                        <p><strong>Описание:</strong> RDP доступен из интернета без дополнительной защиты</p>
+                        <p><strong>Риск:</strong> Прямой доступ к RDP из интернета крайне опасен</p>
+                        <p><strong>Рекомендации по исправлению:</strong><br>Рекомендации по защите RDP:
+1. Используйте VPN вместо прямого доступа
+2. Измените стандартный порт 3389
+3. Включите Network Level Authentication (NLA)
+4. Используйте сложные пароли и 2FA
+5. Ограничьте доступ по IP
+6. Включите аудит неудачных попыток входа</p>
+                
+                    </div>
+                
+                    <div class="recommendation low-row">
+                        <h4>
+                            <span class="severity severity-низк">НИЗКИЙ</span>
+                            SSH-SECURE - 192.168.31.47:22
+                            <small>(ОС: Linux)</small>
+                        </h4>
+                        <p><strong>Описание:</strong> Конфигурация SSH выглядит безопасной</p>
+                        <p><strong>Риск:</strong> None</p>
+                        <p><strong>Рекомендации по исправлению:</strong><br>Продолжайте использовать только aes-ctr и aes-gcm шифры</p>
+                
+                    </div>
+                
+                </div>
+            
+                <div class="section">
+                    <h2 class="section-title">🛡️ Общие рекомендации по безопасности</h2>
+                    <div class="recommendation">
+                        <h4>1. Регулярное обновление ПО</h4>
+                        <p>Устанавливайте обновления безопасности для всех операционных систем и приложений.</p>
+                    </div>
+                    <div class="recommendation">
+                        <h4>2. Настройка межсетевого экрана</h4>
+                        <p>Ограничьте доступ к сервисам только с доверенных IP адресов.</p>
+                    </div>
+                    <div class="recommendation">
+                        <h4>3. Использование сложных паролей</h4>
+                        <p>Применяйте политики сложных паролей и двухфакторную аутентификацию.</p>
+                    </div>
+                    <div class="recommendation">
+                        <h4>4. Мониторинг и логирование</h4>
+                        <p>Настройте централизованное логирование и мониторинг сетевой активности.</p>
+                    </div>
+                    <div class="recommendation">
+                        <h4>5. Резервное копирование</h4>
+                        <p>Регулярно создавайте и тестируйте резервные копии критически важных данных.</p>
+                    </div>
+                    <div class="recommendation">
+                        <h4>6. Обучение сотрудников</h4>
+                        <p>Проводите регулярное обучение сотрудников по вопросам информационной безопасности.</p>
+                    </div>
+                </div>
+        
+                <div class="timestamp">
+                    <p>Отчет сгенерирован: 2026-01-20 02:54:26</p>
+                    <p>Длительность сканирования: 39.2 секунд</p>
+                    <p>Сканер: Network Vulnerability Scanner v2.0</p>
+                </div>
+            </div>
+        </body>
+        </html>
+        

@@ -13,6 +13,7 @@ from typing import Dict, List, Optional, Any, Tuple
 import hashlib
 from dataclasses import dataclass, asdict
 from enum import Enum
+from encryption import DatabaseEncryptor, SQLiteEncryptedConnection, ConfigEncryptor, PasswordManager
 
 
 class ProjectStatus(Enum):
